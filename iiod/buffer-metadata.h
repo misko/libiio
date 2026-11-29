@@ -19,6 +19,11 @@ struct iiod_buffer_burst_plan {
 	uint64_t ring_capture_frames;
 	uint32_t ring_flags;
 	size_t metadata_capacity;
+	/* Optional finite-burst proof. Invoked for every saved record only after
+	 * all requested IQ is captured and DMA is closed, before any IQ is sent.
+	 * The hook must not retain an acquisition context. Any failure discards
+	 * the complete cache. Existing providers leave this NULL. */
+	int (*seal_metadata)(void *metadata, size_t metadata_bytes);
 	/* Optional, session-opted-in, nonblocking metadata-only drain. The provider
 	 * must reject active capture with -EBUSY, return -EAGAIN for pending work,
 	 * and -ENODATA after its final record. No IQ acquisition or buffer ownership

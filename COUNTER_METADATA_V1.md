@@ -3,7 +3,7 @@
 SPFC1 is an opt-in request over the existing ABI-3 generic metadata transport.
 It does not change the SPFT tandem request, RadioMetadataV6, paired HOLD/AUTO,
 or the exact-allocation direct-async contract. It supports ordinary and finite
-direct-async RX without an additional RAM ring. Older providers reject SPFC1.
+direct-async RX. Older providers reject SPFC1.
 
 Discovery requires `iio,buffer-counter-metadata=1` and
 `iio,buffer-counter-metadata-profile=ad9361:1r1t:rx0:manual:decimation1:spfc1`.
@@ -12,6 +12,28 @@ eligibility from implementation support. The kernel rechecks physical AD9361
 1R1T, physical receiver 0, manual gain, sample rate, idle DMA and decimation 1
 under configuration exclusion before timestamp or DMA setup. The receiver's
 available sample-rate attribute is authoritative; RF bandwidth is independent.
+
+## Finite counter DDR bursts (v0.65)
+
+`iio,buffer-counter-ddr-burst=1` advertises the additive combination of the
+unchanged 32-byte SPFC1 request followed by the existing 32-byte SFRB1 request.
+`iio,buffer-counter-ddr-gain-modes=manual slow_attack` advertises the kernel's
+supported physical RX0 gain modes. This uses the same exclusive counter lease,
+timestamp prefix, finite DDR cache and capture-before-download transport.
+The original standalone SPFC1 and all paired/scanner requests are unchanged.
+
+Counter bursts require whole frame multiples and the existing minimum 12 ms
+refill period. At 50 MS/s, two 25 ms refills are exactly 2,500,000 complex CI16
+samples / 10,000,000 IQ bytes. At 60 MS/s they are 3,000,000 / 12,000,000 bytes.
+The physical 8-byte timestamp prefix per refill is removed from saved IQ.
+
+SPC1 flag bit 24 (`0x01000000`) proves a finite DDR burst was sealed. The daemon
+sets it and updates the CRC only after all admitted IQ frames are captured and
+DMA and its metadata owner are closed, before any frame can be downloaded.
+Any source-counter gap, malformed metadata, capture or sealing failure discards
+the complete cache. Standalone SPFC1 records never gain this flag. A sealed
+record cannot be rebased to introduce a gap. The 80-byte record layout, version,
+feature word and the packing-counter subtraction of two remain unchanged.
 
 All wire integers are little-endian. The 32-byte request is:
 

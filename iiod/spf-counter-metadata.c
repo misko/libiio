@@ -99,7 +99,8 @@ int spf_counter_frame_describe(const void *wire, size_t bytes,
 	if (spf_counter_read32(p) != SPF_COUNTER_FRAME_MAGIC ||
 	    spf_counter_read32(p + 4) != ((SPF_COUNTER_FRAME_BYTES << 16) | 1) ||
 	    spf_counter_read32(p + 8) != SPF_COUNTER_FEATURES ||
-	    spf_counter_read32(p + 12) != (VALID_FLAGS | (missing ? GAP_FLAGS : 0)) ||
+	    (spf_counter_read32(p + 12) & ~SPF_COUNTER_FLAG_DDR_SEALED) !=
+		(VALID_FLAGS | (missing ? GAP_FLAGS : 0)) ||
 	    !spf_counter_read64(p + 16) || !samples || (samples & 1) || samples > UINT32_MAX / 4 ||
 	    first > UINT64_MAX - samples || missing > first ||
 	    spf_counter_read32(p + 52) != samples * 4 || spf_counter_read32(p + 56) != 3 || !rate ||
@@ -120,8 +121,26 @@ int spf_counter_frame_rebase(void *wire, size_t bytes, uint64_t previous_end)
 		return ret;
 	if (info.first_sample_sequence < previous_end)
 		return -ERANGE;
+	if ((spf_counter_read32(p + 12) & SPF_COUNTER_FLAG_DDR_SEALED) &&
+	    info.first_sample_sequence != previous_end)
+		return -EINVAL;
 	put64(p + 40, info.first_sample_sequence - previous_end);
-	put32(p + 12, VALID_FLAGS | (info.first_sample_sequence != previous_end ? GAP_FLAGS : 0));
+	put32(p + 12, (spf_counter_read32(p + 12) & SPF_COUNTER_FLAG_DDR_SEALED) |
+		VALID_FLAGS | (info.first_sample_sequence != previous_end ? GAP_FLAGS : 0));
+	put32(p + 76, crc32(p, 76));
+	return 0;
+}
+
+int spf_counter_frame_seal(void *wire, size_t bytes)
+{
+	struct iiod_buffer_metadata_frame_info info;
+	uint8_t *p = wire;
+	int ret = spf_counter_frame_describe(wire, bytes, &info);
+	if (ret)
+		return ret;
+	if (info.missing_samples_before)
+		return -EOVERFLOW;
+	put32(p + 12, spf_counter_read32(p + 12) | SPF_COUNTER_FLAG_DDR_SEALED);
 	put32(p + 76, crc32(p, 76));
 	return 0;
 }

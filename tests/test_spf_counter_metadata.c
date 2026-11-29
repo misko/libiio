@@ -19,6 +19,7 @@ static const uint8_t request[32] = {
 static uint8_t raw[24] = {0xfe, 0xff, 0xff, 0xff, 1, 0, 0, 0, 1, 0, 2, 0,
 			  3,	0,    4,    0,	  5, 0, 6, 0, 7, 0, 8, 0};
 static int opens, closes, acquisitions, reject_acquire;
+static uint32_t expected_samples = 4;
 int __wrap_open(const char *path, int flags, ...)
 {
 	(void)flags;
@@ -41,7 +42,8 @@ int __wrap_ioctl(int fd, unsigned long cmd, ...)
 	lease = va_arg(args, const struct adi_rx_counter_request *);
 	va_end(args);
 	assert(lease->magic == ADI_RX_COUNTER_MAGIC && lease->scan_mask == 3);
-	assert(lease->sample_rate_hz == 60000000 && lease->samples_per_channel == 4);
+	assert(lease->sample_rate_hz == 60000000 &&
+	       lease->samples_per_channel == expected_samples);
 	++acquisitions;
 	if (reject_acquire) {
 		errno = EOPNOTSUPP;
@@ -76,6 +78,7 @@ bool __wrap_spf_gain_sampler_start(spf_gain_sampler_t *sampler, uint32_t interva
 int main(int argc, char **argv)
 {
 	uint8_t frame[80], mutated[80];
+	uint8_t burst[64] = {0};
 	struct spf_counter_request decoded;
 	struct iiod_buffer_metadata_frame_info info;
 	struct iiod_buffer_burst_plan plan;
@@ -147,6 +150,54 @@ int main(int argc, char **argv)
 	assert(iiod_buffer_metadata_open(dev, 4, &mask, 1, 4, request, 32, &ctx, &extra, &plan) ==
 	       -EINVAL);
 	assert(opens == 2 && acquisitions == 2);
+	/* Opt-in SPFC1 + SFRB1: physical RX0, two exact 25 ms frames at 60 MS/s.
+	 * The existing kernel lease is still the sole hardware owner. */
+	memcpy(burst, request, 32);
+	burst[20] = 0x60; burst[21] = 0xe3; burst[22] = 0x16; /* 1,500,000 */
+	memcpy(burst + 32, "SFRB\1\0\40\0\1\0\0\0", 12);
+	burst[48] = 0x00; burst[49] = 0x1b; burst[50] = 0xb7; /* 12,000,000 */
+	mask = 3;
+	reject_acquire = 0;
+	expected_samples = 1500000;
+	assert(iiod_buffer_metadata_open(dev, expected_samples, &mask, 1, 4,
+		burst, 64, &ctx, &extra, &plan) == 0);
+	assert(ctx && extra == 2 && plan.requested_iq_bytes == 12000000 &&
+	       plan.metadata_capacity == 80 && plan.seal_metadata);
+	assert(spf_counter_frame_build(frame, 80, 1, 0, 100, 0, expected_samples,
+		60000000) == 80);
+	assert(!(spf_counter_read32(frame + 12) & SPF_COUNTER_FLAG_DDR_SEALED));
+	assert(plan.seal_metadata(frame, 80) == 0);
+	assert(spf_counter_read32(frame + 12) & SPF_COUNTER_FLAG_DDR_SEALED);
+	assert(spf_counter_frame_describe(frame, 80, &info) == 0);
+	assert(spf_counter_frame_rebase(frame, 80, 90) == -EINVAL);
+	assert(spf_counter_frame_rebase(frame, 80, 100) == 0);
+	assert(spf_counter_read32(frame + 12) & SPF_COUNTER_FLAG_DDR_SEALED);
+	frame[16] ^= 1;
+	assert(plan.seal_metadata(frame, 80) == -EBADMSG);
+	assert(spf_counter_frame_build(frame, 80, 1, 1, 1500102, 2,
+		expected_samples, 60000000) == 80);
+	assert(plan.seal_metadata(frame, 80) == -EOVERFLOW);
+	assert(!(spf_counter_read32(frame + 12) & SPF_COUNTER_FLAG_DDR_SEALED));
+	iiod_buffer_metadata_close(ctx);
+	ctx = NULL;
+	assert(opens == 3 && acquisitions == 3 && closes == 3);
+	/* All malformed extensions fail before acquiring a lease. */
+	burst[48] = 1; /* nonintegral requested IQ size */
+	assert(iiod_buffer_metadata_open(dev, expected_samples, &mask, 1, 4,
+		burst, 64, &ctx, &extra, &plan) == -EINVAL);
+	burst[48] = 0;
+	burst[32] = 'R'; /* ring/unknown extension */
+	assert(iiod_buffer_metadata_open(dev, expected_samples, &mask, 1, 4,
+		burst, 64, &ctx, &extra, &plan) == -EPROTONOSUPPORT);
+	burst[32] = 'S';
+	assert(iiod_buffer_metadata_open(dev, expected_samples, &mask, 1, 4,
+		burst, 63, &ctx, &extra, &plan) == -EINVAL);
+	assert(iiod_buffer_metadata_open(dev, expected_samples, &mask, 1, 4,
+		burst, 33, &ctx, &extra, &plan) == -EINVAL);
+	memcpy(burst, request, 32); /* 4 samples at 60 MS/s is too short for DDR */
+	assert(iiod_buffer_metadata_open(dev, 4, &mask, 1, 4,
+		burst, 64, &ctx, &extra, &plan) == -EOPNOTSUPP);
+	assert(!ctx && opens == 3 && acquisitions == 3 && closes == 3);
 	puts("PASS: counter wire, real provider dispatch, prefix, exact gaps and cleanup");
 	return 0;
 }
