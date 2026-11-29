@@ -9,6 +9,7 @@
 #define SPF_COUNTER_REQUEST_BYTES 32U
 #define SPF_COUNTER_FRAME_BYTES 80U
 #define SPF_COUNTER_FEATURES 7U
+#define SPF_COUNTER_FLAG_DDR_SEALED (UINT32_C(1) << 24)
 struct spf_counter_request {
 	uint32_t sample_rate_hz;
 	uint32_t samples_per_channel;
@@ -22,4 +23,5 @@ int spf_counter_frame_build(void *wire, size_t capacity, uint64_t stream, uint64
 int spf_counter_frame_describe(const void *wire, size_t bytes,
 			       struct iiod_buffer_metadata_frame_info *info);
 int spf_counter_frame_rebase(void *wire, size_t bytes, uint64_t previous_end);
+int spf_counter_frame_seal(void *wire, size_t bytes);
 #endif

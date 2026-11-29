@@ -1598,6 +1598,7 @@ static void finish_burst_capture(struct DevEntry *entry, int capture_error)
 {
 	struct iio_buffer *buffer;
 	void *provider_context;
+	size_t frame;
 
 	pthread_mutex_lock(&entry->thdlist_lock);
 	buffer = entry->buf;
@@ -1612,6 +1613,17 @@ static void finish_burst_capture(struct DevEntry *entry, int capture_error)
 		iiod_buffer_metadata_close(provider_context);
 
 	pthread_mutex_lock(&entry->thdlist_lock);
+	if (!capture_error &&
+	    entry->burst.captured_frames == entry->burst.frame_count &&
+	    entry->burst_plan.seal_metadata) {
+		for (frame = 0; frame < entry->burst.frame_count; ++frame) {
+			capture_error = entry->burst_plan.seal_metadata(
+				burst_metadata_slot(&entry->burst, frame),
+				entry->burst.frames[frame].metadata_bytes);
+			if (capture_error)
+				break;
+		}
+	}
 	if (capture_error ||
 		entry->burst.captured_frames != entry->burst.frame_count)
 		burst_fail(&entry->burst, capture_error ? capture_error : -EIO);

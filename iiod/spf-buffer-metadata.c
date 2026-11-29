@@ -45,6 +45,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+/* cf_axi_adc debug-register access requires the PCORE selector. Without the
+ * high bit, offset 0x88 would address the RFIC rather than RX DMA status. */
+#define SPF_COUNTER_RX_DMA_STATUS_REG UINT32_C(0x80000088)
+#define SPF_COUNTER_RX_DMA_OVERFLOW (UINT32_C(1) << 2)
 #include <unistd.h>
 
 #define SPF_IIOD_OBSERVATION_CAPACITY UINT16_C(64)
@@ -374,9 +379,11 @@ static uint64_t make_stream_id(const void *address)
 
 static int counter_open(const struct iio_device *dev, size_t samples_count, const uint32_t *mask,
 			size_t words, size_t scan_bytes, const void *request, size_t request_bytes,
-			void **provider_context, size_t *extra_samples)
+			void **provider_context, size_t *extra_samples,
+			struct iiod_buffer_burst_plan *burst_plan)
 {
 	struct spf_counter_request decoded;
+	struct spf_ddr_burst_request burst = {0};
 	struct spf_buffer_layout layout;
 	struct spf_iiod_metadata_context *ctx;
 	struct adi_rx_counter_request lease = {0};
@@ -386,10 +393,32 @@ static int counter_open(const struct iio_device *dev, size_t samples_count, cons
 	ret = spf_buffer_layout_resolve(samples_count, mask, words, scan_bytes, &layout);
 	if (ret)
 		return ret;
-	ret = spf_counter_request_decode(request, request_bytes, samples_count,
+	/* SPFC1 alone retains its frozen 32-byte request and streaming behavior.
+	 * A finite DDR capture is explicitly SPFC1 followed by the existing SFRB1
+	 * request. Do not admit rings, batching, scans or unknown suffixes here. */
+	if (request_bytes != SPF_COUNTER_REQUEST_BYTES &&
+	    request_bytes != SPF_COUNTER_REQUEST_BYTES + SPF_DDR_BURST_REQUEST_BYTES)
+		return -EINVAL;
+	ret = spf_counter_request_decode(request, SPF_COUNTER_REQUEST_BYTES, samples_count,
 					 layout.enabled_scan_mask, &decoded);
 	if (ret)
 		return ret;
+	if (request_bytes != SPF_COUNTER_REQUEST_BYTES) {
+		uint64_t frame_bytes = (uint64_t)decoded.samples_per_channel * 4;
+		ret = spf_ddr_burst_request_decode(&burst,
+			(const uint8_t *)request + SPF_COUNTER_REQUEST_BYTES,
+			SPF_DDR_BURST_REQUEST_BYTES);
+		if (ret)
+			return ret;
+		ret = spf_ddr_burst_validate_frame_period(decoded.samples_per_channel,
+			decoded.sample_rate_hz);
+		if (ret)
+			return ret;
+		/* Counter bursts never silently floor the requested storage size. */
+		if (burst.requested_iq_bytes < frame_bytes ||
+		    burst.requested_iq_bytes % frame_bytes)
+			return -EINVAL;
+	}
 	ctx = calloc(1, sizeof(*ctx));
 	if (!ctx)
 		return -ENOMEM;
@@ -413,6 +442,7 @@ static int counter_open(const struct iio_device *dev, size_t samples_count, cons
 		return ret;
 	}
 	ctx->counter_only = true;
+	ctx->burst_enabled = burst.requested_iq_bytes != 0;
 	ctx->counter_rate = decoded.sample_rate_hz;
 	ctx->rx = (struct iio_device *)dev;
 	ctx->layout = layout;
@@ -420,6 +450,11 @@ static int counter_open(const struct iio_device *dev, size_t samples_count, cons
 	ctx->stream_id = make_stream_id(ctx);
 	*provider_context = ctx;
 	*extra_samples = layout.extra_samples;
+	if (ctx->burst_enabled) {
+		burst_plan->requested_iq_bytes = burst.requested_iq_bytes;
+		burst_plan->metadata_capacity = SPF_COUNTER_FRAME_BYTES;
+		burst_plan->seal_metadata = spf_counter_frame_seal;
+	}
 	return 0;
 }
 
@@ -482,7 +517,7 @@ int iiod_buffer_metadata_open(const struct iio_device *dev,
 				 extra_samples);
 	if (request_bytes >= 4 && spf_counter_read32(request) == SPF_COUNTER_REQUEST_MAGIC)
 		return counter_open(dev, samples_count, mask, words, scan_bytes, request,
-				    request_bytes, provider_context, extra_samples);
+				    request_bytes, provider_context, extra_samples, burst_plan);
 #ifdef IIOD_HAS_SCANNER_GLRT
 	if (request_bytes >= 4 && !memcmp(request, "LGO1", 4)) {
 		ret = leo_scanner_glrt_request_decode(&glrt_request, request, request_bytes);
@@ -1616,11 +1651,24 @@ ssize_t iiod_buffer_metadata_get(void *provider_context,
 	if (ctx->scan_enabled)
 		return -EOPNOTSUPP;
 	if (ctx->counter_only) {
+		uint32_t dma_status;
+
 		if (raw_bytes != ctx->layout.raw_bytes)
 			return -EIO;
 		raw = iio_buffer_start(buffer);
 		if (!raw)
 			return -EIO;
+		if (ctx->burst_enabled) {
+			/* Counter adjacency covers earlier refills, but the final saved
+			 * refill has no successor to expose a lost interval. Check the
+			 * sticky RX DMA overflow latch before accepting every frame.
+			 * Reads are allowed under the counter lease; do not clear it. */
+			if (iio_device_reg_read(ctx->rx, SPF_COUNTER_RX_DMA_STATUS_REG,
+						&dma_status) < 0)
+				return -EIO;
+			if (dma_status & SPF_COUNTER_RX_DMA_OVERFLOW)
+				return -EOVERFLOW;
+		}
 		first_sample_sequence = spf_counter_read64(raw);
 		/* util_cpack2 emits two RX0 samples after the counter advanced twice.
 		 * SPFC1 defines the counter of the first sample, not the packing edge.

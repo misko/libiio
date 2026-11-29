@@ -676,6 +676,17 @@ static int start_iiod(const char *uri, const char *ffs_mountpoint,
 				iio_context_destroy(ctx);
 				return EXIT_FAILURE;
 			}
+			ret = iio_context_add_attr(ctx, "iio,buffer-counter-ddr-burst", "1");
+			if (ret < 0) {
+				iio_context_destroy(ctx);
+				return EXIT_FAILURE;
+			}
+			ret = iio_context_add_attr(ctx, "iio,buffer-counter-ddr-gain-modes",
+				"manual slow_attack");
+			if (ret < 0) {
+				iio_context_destroy(ctx);
+				return EXIT_FAILURE;
+			}
 			ret = iio_context_add_attr(ctx, "iio,buffer-counter-metadata-profile",
 						   "ad9361:1r1t:rx0:manual:decimation1:spfc1");
 			if (ret < 0) {
