@@ -31,7 +31,17 @@ SPC1 flag bit 24 (`0x01000000`) proves a finite DDR burst was sealed. The daemon
 sets it and updates the CRC only after all admitted IQ frames are captured and
 DMA and its metadata owner are closed, before any frame can be downloaded.
 Any source-counter gap, malformed metadata, capture or sealing failure discards
-the complete cache. Standalone SPFC1 records never gain this flag. A sealed
+the complete cache. Before accepting each burst frame, including the final
+refill, the provider reads the ADC core's RX DMA status at offset `0x88`
+(`0x80000088` through the PCORE debug-register selector) and rejects a latched
+`ADI_DMA_OVF` bit 2 with `EOVERFLOW`. A failed status read is `EIO`. The read is
+allowed under the exclusive counter lease; the provider never clears or writes
+the latch. The kernel clears it when submitting DMA blocks, while cross-frame
+counter adjacency detects missing earlier intervals. Thus sealed burst evidence
+includes a clear overflow-latch observation for every accepted frame, including
+the final frame that has no successor counter. Standalone streaming SPFC1 does
+not perform these additional register reads and records never gain the sealed
+flag. A sealed
 record cannot be rebased to introduce a gap. The 80-byte record layout, version,
 feature word and the packing-counter subtraction of two remain unchanged.
 

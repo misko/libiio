@@ -183,6 +183,7 @@ if(IIOD_BUFFER_METADATA_PROVIDER MATCHES "spf-buffer-metadata\\.c$")
 	target_link_options(test_spf_counter_metadata PRIVATE
 		-Wl,--wrap=open -Wl,--wrap=close -Wl,--wrap=ioctl
 		-Wl,--wrap=iio_device_get_name -Wl,--wrap=iio_buffer_start -Wl,--wrap=spf_tandem_session_acquire
+		-Wl,--wrap=iio_device_reg_read
 		-Wl,--wrap=spf_gain_sampler_start)
 	add_executable(test_spf_tandem_session test_spf_tandem_session.c
 		../iiod/spf-tandem-session.c)

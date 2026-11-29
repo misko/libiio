@@ -45,6 +45,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+/* cf_axi_adc debug-register access requires the PCORE selector. Without the
+ * high bit, offset 0x88 would address the RFIC rather than RX DMA status. */
+#define SPF_COUNTER_RX_DMA_STATUS_REG UINT32_C(0x80000088)
+#define SPF_COUNTER_RX_DMA_OVERFLOW (UINT32_C(1) << 2)
 #include <unistd.h>
 
 #define SPF_IIOD_OBSERVATION_CAPACITY UINT16_C(64)
@@ -1646,11 +1651,24 @@ ssize_t iiod_buffer_metadata_get(void *provider_context,
 	if (ctx->scan_enabled)
 		return -EOPNOTSUPP;
 	if (ctx->counter_only) {
+		uint32_t dma_status;
+
 		if (raw_bytes != ctx->layout.raw_bytes)
 			return -EIO;
 		raw = iio_buffer_start(buffer);
 		if (!raw)
 			return -EIO;
+		if (ctx->burst_enabled) {
+			/* Counter adjacency covers earlier refills, but the final saved
+			 * refill has no successor to expose a lost interval. Check the
+			 * sticky RX DMA overflow latch before accepting every frame.
+			 * Reads are allowed under the counter lease; do not clear it. */
+			if (iio_device_reg_read(ctx->rx, SPF_COUNTER_RX_DMA_STATUS_REG,
+						&dma_status) < 0)
+				return -EIO;
+			if (dma_status & SPF_COUNTER_RX_DMA_OVERFLOW)
+				return -EOVERFLOW;
+		}
 		first_sample_sequence = spf_counter_read64(raw);
 		/* util_cpack2 emits two RX0 samples after the counter advanced twice.
 		 * SPFC1 defines the counter of the first sample, not the packing edge.
