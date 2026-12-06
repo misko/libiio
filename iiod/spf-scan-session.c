@@ -161,7 +161,7 @@ int spf_scan_session_create(struct spf_scan_session **out,
 
 	if (!out || !setup || !runtime || !radio || !runtime->release_block ||
 	    (runtime->bytes_per_sample != 4 && runtime->bytes_per_sample != 8) ||
-	    (setup->protocol_version == SPF_SCAN_VARIABLE_VERSION && runtime->bytes_per_sample != 8))
+	    (spf_scan_uses_variable_bank(setup->protocol_version) && runtime->bytes_per_sample != 8))
 		return -EINVAL;
 	ret = spf_scan_setup_validate(setup);
 	if (ret)
@@ -209,7 +209,7 @@ int spf_scan_session_create(struct spf_scan_session **out,
 		memcpy(profiles[i].values, setup->targets[i].profile_values, 16);
 	}
 	if (spf_scan_uses_bank(setup->protocol_version)) {
-		ret = spf_scan_radio_bank_supported(radio, setup->protocol_version == SPF_SCAN_VARIABLE_VERSION);
+		ret = spf_scan_radio_bank_supported(radio, spf_scan_uses_variable_bank(setup->protocol_version));
 		if (ret) goto restore;
 	}
 	ret = spf_scan_radio_acquire(radio, setup->source_rate_hz,
@@ -223,7 +223,7 @@ int spf_scan_session_create(struct spf_scan_session **out,
 		goto restore;
 	ret = spf_scan_uses_bank(setup->protocol_version) ?
 		spf_scan_radio_configure_bank(radio, profiles, setup->target_count,
-			setup->protocol_version == SPF_SCAN_VARIABLE_VERSION) :
+			spf_scan_uses_variable_bank(setup->protocol_version)) :
 		spf_scan_radio_configure(radio, profiles, setup->target_count);
 	if (ret)
 		goto restore;
@@ -246,7 +246,7 @@ int spf_scan_session_create(struct spf_scan_session **out,
 		.maximum_age_ticks = (uint64_t)setup->source_rate_hz *
 			setup->maximum_queue_age_ms / 1000,
 		.drain_bytes_per_second = runtime->drain_bytes_per_second,
-		.maximum_visit_ms = spf_scan_is_continuous(setup->protocol_version) ? 20U :
+		.maximum_visit_ms = spf_scan_is_continuous(setup->protocol_version) ? setup->dwell_ms :
 			setup->protocol_version == SPF_SCAN_RANDOM_DWELL_VERSION ||
 			setup->protocol_version == SPF_SCAN_FIXED_DWELL_VERSION ? 360U : 240U,
 		.preserve_partial = spf_scan_is_continuous(setup->protocol_version),
@@ -590,6 +590,7 @@ static void make_record(const struct spf_scan_session *session,
 		.profile_identity_crc32 = entry->recall.profile_identity_crc32,
 		.sweep = entry->choice.visit / session->setup.target_count,
 		.target_count = session->setup.target_count,
+		.dwell_ms = target->dwell_ms,
 		.rx_mask = session->setup.rx_mask,
 		.gain_counter = entry->gain.valid ? entry->gain.counter : 0,
 		.gain_read_duration_ns = entry->gain.valid ?

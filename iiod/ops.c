@@ -1915,7 +1915,7 @@ complete:
 static ssize_t send_scan_data(struct DevEntry *entry, struct ThdEntry *thd)
 {
 	struct spf_scan_session_output output;
-	uint8_t wire[SPF_SCAN_VARIABLE_VISIT_BYTES];
+	uint8_t wire[SPF_SCAN_TARGET_DWELL_VISIT_BYTES];
 	size_t wire_bytes;
 	ssize_t ret;
 	unsigned int i;

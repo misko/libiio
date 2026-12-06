@@ -18,16 +18,24 @@
 #define SPF_SCAN_CONTINUOUS_ORDERED_VERSION UINT16_C(5)
 #define SPF_SCAN_POSITION_VERSION UINT16_C(6)
 #define SPF_SCAN_VARIABLE_VERSION UINT16_C(7)
+#define SPF_SCAN_TARGET_DWELL_VERSION UINT16_C(8)
+#define SPF_SCAN_MIN_TARGET_DWELL_MS 20U
+#define SPF_SCAN_MAX_TARGET_DWELL_MS 100U
 #define SPF_SCAN_CONTINUOUS_HISTORY 128U
+
+static inline bool spf_scan_uses_variable_bank(uint16_t version)
+{
+	return version == SPF_SCAN_VARIABLE_VERSION || version == SPF_SCAN_TARGET_DWELL_VERSION;
+}
 
 static inline bool spf_scan_uses_bank(uint16_t version)
 {
-	return version == SPF_SCAN_POSITION_VERSION || version == SPF_SCAN_VARIABLE_VERSION;
+	return version == SPF_SCAN_POSITION_VERSION || spf_scan_uses_variable_bank(version);
 }
 
 static inline unsigned spf_scan_target_capacity(uint16_t version)
 {
-	if (version == SPF_SCAN_VARIABLE_VERSION)
+	if (spf_scan_uses_variable_bank(version))
 		return SPF_SCAN_LOGICAL_TARGETS;
 	return version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_TARGETS : SPF_SCAN_TARGETS;
 }
@@ -49,6 +57,7 @@ struct spf_scan_policy_config {
 	uint32_t source_rate_hz, targets, duration_ms, dwell_ms;
 	uint32_t transition_budget_ms, maximum_revisit_ms;
 	uint32_t feedback_age_ms, application_delay_ms, decay_ms;
+	uint32_t target_dwell_ms[SPF_SCAN_LOGICAL_TARGETS];
 	uint32_t maximum_boost, baseline[SPF_SCAN_LOGICAL_TARGETS];
 	uint8_t analysis_digest[32];
 };

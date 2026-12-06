@@ -40,12 +40,14 @@ int spf_scan_policy_validate(const struct spf_scan_policy_config *c)
 {
 	unsigned i;
 	uint8_t digest = 0;
-	uint64_t slot;
+	uint64_t slot, cycle_ms = 0;
+	uint32_t longest_ms = 0;
 	if (!c || !c->session || !c->generation || !c->seed ||
 		(spf_scan_uses_bank(c->protocol_version) && c->source_rate_hz != 10000000) ||
 		!c->targets || c->targets > spf_scan_target_capacity(c->protocol_version) ||
 		(spf_scan_is_continuous(c->protocol_version) ?
-		 c->duration_ms != 0 || c->dwell_ms != 20 || (c->protocol_version != SPF_SCAN_VARIABLE_VERSION &&
+		 c->duration_ms != 0 || (c->protocol_version != SPF_SCAN_TARGET_DWELL_VERSION && c->dwell_ms != 20) ||
+		 (!spf_scan_uses_variable_bank(c->protocol_version) &&
 		  c->targets != spf_scan_target_capacity(c->protocol_version)) ||
 		 (c->source_rate_hz != 1250000 && c->source_rate_hz != 2500000 &&
 		  c->source_rate_hz != 5000000 && c->source_rate_hz != 7500000 &&
@@ -82,13 +84,30 @@ int spf_scan_policy_validate(const struct spf_scan_policy_config *c)
 		digest |= c->analysis_digest[i];
 	if (!digest)
 		return -EINVAL;
-	for (i = 0; i < SPF_SCAN_LOGICAL_TARGETS; i++)
+	for (i = 0; i < SPF_SCAN_LOGICAL_TARGETS; i++) {
+		uint32_t dwell = c->target_dwell_ms[i];
+		if (c->protocol_version == SPF_SCAN_TARGET_DWELL_VERSION && i < c->targets) {
+			if (dwell < SPF_SCAN_MIN_TARGET_DWELL_MS || dwell > SPF_SCAN_MAX_TARGET_DWELL_MS)
+				return -EINVAL;
+			if (dwell > longest_ms)
+				longest_ms = dwell;
+			cycle_ms += dwell + c->transition_budget_ms;
+		} else if (dwell) {
+			return -EINVAL;
+		}
 		if ((i < c->targets && (!c->baseline[i] || c->baseline[i] > 1024 ||
 			(spf_scan_is_continuous(c->protocol_version) && c->baseline[i] != 1))) ||
 			(i >= c->targets && c->baseline[i]))
 			return -EINVAL;
+	}
 	slot = (uint64_t)c->dwell_ms + c->transition_budget_ms;
-	if (slot * c->targets > c->maximum_revisit_ms ||
+	if (c->protocol_version == SPF_SCAN_TARGET_DWELL_VERSION) {
+		if (c->dwell_ms != longest_ms || c->transition_budget_ms != 20)
+			return -EINVAL;
+	} else {
+		cycle_ms = slot * c->targets;
+	}
+	if (cycle_ms > c->maximum_revisit_ms ||
 		slot > c->application_delay_ms ||
 		(!spf_scan_is_continuous(c->protocol_version) && slot > c->duration_ms))
 		return -ERANGE;
@@ -226,16 +245,19 @@ int spf_scan_policy_select(struct spf_scan_policy *p, uint64_t now,
 	    now < p->visits[(p->visit_count - 1) % p->max_visits].end))
 		return -ERANGE;
 	if (spf_scan_is_continuous(p->config.protocol_version)) {
+		uint32_t dwell;
 		chosen = (unsigned)(p->visit_count % p->config.targets);
+		dwell = p->config.protocol_version == SPF_SCAN_TARGET_DWELL_VERSION ?
+			p->config.target_dwell_ms[chosen] : p->config.dwell_ms;
 		if (p->visit_count == UINT64_MAX ||
-		    UINT64_MAX - now < p->dwell + p->transition)
+		    UINT64_MAX - now < ticks(&p->config, dwell) + p->transition)
 			return -EOVERFLOW;
 		if (now + p->transition - p->last_start[chosen] > p->revisit)
 			return -ETIME;
 		p->selection = (struct spf_scan_choice) {
 			.visit = p->visit_count, .selection_counter = now,
 			.target = chosen, .eligible_mask = UINT64_C(1) << chosen,
-			.effective_weight = SPF_SCAN_WEIGHT_ONE, .dwell_ms = 20,
+			.effective_weight = SPF_SCAN_WEIGHT_ONE, .dwell_ms = dwell,
 			.deadline_forced = true,
 		};
 		p->last_now = now;

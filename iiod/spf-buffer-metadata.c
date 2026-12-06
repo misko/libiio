@@ -1549,7 +1549,7 @@ int iiod_buffer_metadata_scan_capabilities(void *wire, size_t bytes, uint16_t ve
 		return -errno;
 	ret = spf_scan_radio_init(&radio, fd, NULL);
 	if (!ret && spf_scan_uses_bank(version))
-		ret = spf_scan_radio_bank_supported(&radio, version == SPF_SCAN_VARIABLE_VERSION);
+		ret = spf_scan_radio_bank_supported(&radio, spf_scan_uses_variable_bank(version));
 	close(fd);
 	if (ret)
 		return ret;
@@ -1558,7 +1558,8 @@ int iiod_buffer_metadata_scan_capabilities(void *wire, size_t bytes, uint16_t ve
 		caps.protocol_version = version;
 		caps.rate_mask = SPF_SCAN_RATE_10M;
 		caps.maximum_targets = spf_scan_target_capacity(version);
-		caps.minimum_dwell_ms = caps.maximum_dwell_ms = 20;
+		caps.minimum_dwell_ms = 20;
+		caps.maximum_dwell_ms = version == SPF_SCAN_TARGET_DWELL_VERSION ? SPF_SCAN_MAX_TARGET_DWELL_MS : 20;
 		caps.maximum_duration_ms = 0;
 	} else if (version == SPF_SCAN_CONTINUOUS_ORDERED_VERSION || version == 0x105) {
 		/* Keep the original capability reply byte-identical for v0.62 clients. */

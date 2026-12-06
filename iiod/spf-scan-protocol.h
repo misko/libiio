@@ -49,9 +49,11 @@
 #define SPF_SCAN_SETUP_BYTES 352U
 #define SPF_SCAN_POSITION_SETUP_BYTES 1120U
 #define SPF_SCAN_VARIABLE_SETUP_BYTES 2080U
+#define SPF_SCAN_TARGET_DWELL_SETUP_BYTES 2272U
 #define SPF_SCAN_VISIT_BYTES 160U
 #define SPF_SCAN_POSITION_VISIT_BYTES 224U
 #define SPF_SCAN_VARIABLE_VISIT_BYTES 232U
+#define SPF_SCAN_TARGET_DWELL_VISIT_BYTES 236U
 #define SPF_SCAN_FEEDBACK_BYTES 112U
 #define SPF_SCAN_ACK_BYTES 96U
 #define SPF_SCAN_TERMINAL_BYTES 128U
@@ -118,6 +120,7 @@ struct spf_scan_target {
 	uint64_t frequency_hz;
 	uint32_t baseline_weight, profile_crc32;
 	uint8_t profile_values[16];
+	uint32_t dwell_ms; /* v8 only */
 };
 
 struct spf_scan_setup {
@@ -141,7 +144,8 @@ struct spf_scan_visit_record {
 	uint64_t frequency_hz, iq_bytes, missing_samples_before;
 	uint32_t analog_bandwidth_hz, source_rate_hz;
 	uint32_t target, profile, result, effective_weight;
-	uint32_t target_count; /* v7 plan length */
+	uint32_t target_count; /* variable plan length */
+	uint32_t dwell_ms; /* v8 requested duration, also present on partial visits */
 	uint64_t eligible_mask;
 	uint32_t profile_crc32, flags;
 	uint64_t gain_counter;

@@ -134,7 +134,8 @@ static struct spf_scan_setup ordered_setup(unsigned version, unsigned count)
 	memset(s.analysis_digest,0x47,32);
 	for (unsigned i=0;i<count;i++) {
 		s.targets[i]=(struct spf_scan_target){.channel=i,.profile=i%8,
-			.frequency_hz=1081328125U+i*15000000U,.baseline_weight=1};
+			.frequency_hz=1081328125U+i*15000000U,.baseline_weight=1,
+			.dwell_ms = version == 8 ? 20 : 0};
 		for (unsigned j=0;j<16;j++) s.targets[i].profile_values[j]=(uint8_t)(i*17+j);
 		s.targets[i].profile_crc32=crc32(s.targets[i].profile_values,16);
 	}
@@ -255,14 +256,14 @@ static void wrap_and_delayed_readers(void)
 static void failures_and_cleanup(unsigned version)
 {
 	for (unsigned f=1;f<=7;f++) {
-		struct spf_scan_setup s=ordered_setup(version, version == 7 ? 48 : 24);
+		struct spf_scan_setup s=ordered_setup(version, version >= 7 ? 48 : 24);
 		struct spf_scan_session_runtime r=runtime();
 		struct spf_scan_session *session=NULL;
 		struct spf_scan_radio radio;
 		struct spf_scan_choice choice;
 		struct spf_scan_session_output out;
 		struct spf_scan_terminal terminal;
-		uint8_t wire[SPF_SCAN_VARIABLE_VISIT_BYTES];
+		uint8_t wire[SPF_SCAN_TARGET_DWELL_VISIT_BYTES];
 		unsigned before=acquired, restored=released;
 		now=UINT64_C(0x1ffff0000); fault=f;
 		assert(!spf_scan_radio_init(&radio,31,mock_ioctl));
@@ -287,15 +288,19 @@ static void failures_and_cleanup(unsigned version)
 static void cancellation_and_pressure(unsigned version)
 {
 	for (unsigned mode=0;mode<3;mode++) {
-		struct spf_scan_setup s=ordered_setup(version, version == 7 ? 48 : 24);
+		struct spf_scan_setup s=ordered_setup(version, version >= 7 ? 48 : 24);
 		struct spf_scan_session_runtime r=runtime();
 		struct spf_scan_session *session;
 		struct spf_scan_radio radio;
 		struct spf_scan_choice choice;
 		struct spf_scan_session_output out;
 		struct spf_scan_terminal terminal;
-		uint8_t wire[SPF_SCAN_VARIABLE_VISIT_BYTES];
+		uint8_t wire[SPF_SCAN_TARGET_DWELL_VISIT_BYTES];
 		now=UINT64_C(0x1ffff0000); fault=0;
+		if (version == 8 && mode != 2) {
+			s.targets[0].dwell_ms = s.dwell_ms = 100;
+			s.maximum_revisit_ms = 10000;
+		}
 		if (mode==2) s.maximum_queue_visits=1;
 		if (mode==1) r.block_samples=100000;
 		assert(!spf_scan_radio_init(&radio,31,mock_ioctl));
@@ -318,6 +323,7 @@ static void cancellation_and_pressure(unsigned version)
 		}
 		assert(!spf_scan_session_take_output(session,&out));
 		assert(out.record.visit==0);
+		if (version == 8) assert(out.record.dwell_ms == s.targets[0].dwell_ms);
 		assert(out.record.iq_bytes==(mode==0 ? 0U : mode==1 ? 792000U : 1600000U));
 		assert(!spf_scan_visit_encode(wire,sizeof(wire),&out.record));
 		assert(!spf_scan_session_complete_output(session,0));
@@ -414,16 +420,128 @@ static void variable_round_robin(unsigned count)
 	assert(!spf_scan_session_destroy(session));
 }
 
+/* Sample-exact windows across non-aligned 200k DMA refills, including wrap,
+ * back-to-back unequal dwells and equal IFs at distinct plan indices. */
+static void target_dwells(unsigned count, bool all_long)
+{
+	struct spf_scan_setup setup = ordered_setup(8, count), decoded;
+	struct spf_scan_session_runtime r = runtime();
+	struct spf_scan_session *session;
+	struct spf_scan_radio radio;
+	struct spf_scan_choice choice;
+	struct spf_scan_session_output output;
+	struct spf_scan_control query = {.request=9,.session=1,.generation=2,.flags=1,.protocol_version=8};
+	struct spf_scan_status status;
+	struct spf_scan_terminal terminal;
+	struct spf_scan_caps caps;
+	struct spf_scan_visit_record visit;
+	uint8_t setup_wire[SPF_SCAN_TARGET_DWELL_SETUP_BYTES], wire[SPF_SCAN_TARGET_DWELL_VISIT_BYTES];
+	uint32_t sum_ms = 0;
+	uintptr_t token = 1;
+	uint64_t iq_bytes = 0;
+
+	spf_scan_caps_default(&caps);
+	caps.protocol_version = 8;
+	caps.rate_mask = SPF_SCAN_RATE_10M;
+	caps.maximum_targets = 48;
+	caps.minimum_dwell_ms = 20;
+	caps.maximum_dwell_ms = 100;
+	caps.maximum_duration_ms = 0;
+	assert(!spf_scan_caps_encode(wire,sizeof(wire),&caps));
+	assert(!spf_scan_caps_decode(&caps,wire,SPF_SCAN_CAPS_BYTES));
+	fixture("caps8",wire,SPF_SCAN_CAPS_BYTES);
+	for (unsigned i = 0; i < count; ++i) {
+		unsigned dwell = all_long || (i & 1) ? 100 : 20;
+		if (!all_long && i == 2) dwell = 37;
+		if (i == 1) setup.targets[i].frequency_hz = setup.targets[0].frequency_hz;
+		setup.targets[i].dwell_ms = dwell;
+		if (dwell > setup.dwell_ms) setup.dwell_ms = dwell;
+		sum_ms += dwell + 20;
+	}
+	setup.maximum_revisit_ms = sum_ms;
+	assert(!spf_scan_setup_validate(&setup));
+	setup.maximum_revisit_ms--;
+	assert(spf_scan_setup_validate(&setup) == -ERANGE);
+	setup.maximum_revisit_ms = 10000;
+	assert(!spf_scan_setup_encode(setup_wire,sizeof(setup_wire),&setup));
+	assert(!spf_scan_setup_decode(&decoded,setup_wire,sizeof(setup_wire)));
+	assert(decoded.dwell_ms == setup.dwell_ms && decoded.targets[count-1].dwell_ms == setup.targets[count-1].dwell_ms);
+	if (count == 48 && !all_long) fixture("setup8",setup_wire,sizeof(setup_wire));
+	setup.targets[0].dwell_ms = 101;
+	assert(spf_scan_setup_validate(&setup));
+	setup.targets[0].dwell_ms = 19;
+	assert(spf_scan_setup_validate(&setup));
+	setup = decoded;
+	setup.dwell_ms++;
+	assert(spf_scan_setup_validate(&setup));
+	setup = decoded;
+
+	r.block_samples = 200000;
+	r.block_count = 16;
+	now = UINT64_C(0xffff0000);
+	fault = 0;
+	assert(!spf_scan_radio_init(&radio,31,mock_ioctl));
+	if (setup.dwell_ms == 100) {
+		r.block_count = r.headroom_blocks + 5;
+		assert(spf_scan_session_create(&session,&setup,&r,&radio,now) == -ENOSPC);
+		r.block_count = 16;
+		setup.maximum_queue_bytes = 7999999;
+		assert(spf_scan_session_create(&session,&setup,&r,&radio,now) == -ENOSPC);
+		setup.maximum_queue_bytes = 200000000;
+	}
+	assert(!spf_scan_session_create(&session,&setup,&r,&radio,now));
+	assert(!spf_scan_session_schedule(session,now,now,&choice));
+	for (unsigned v = 0; v < count * 2; ++v) {
+		const unsigned target = v % count, ms = setup.targets[target].dwell_ms;
+		uint64_t boundary, bytes = 0;
+		assert(choice.target == target && choice.dwell_ms == ms);
+		assert(!spf_scan_session_next_boundary(session,&boundary));
+		while (now < boundary) {
+			assert(!spf_scan_session_feed(session,token++,iq,now,r.block_samples));
+			now += r.block_samples;
+		}
+		if (v + 1 == count * 2)
+			assert(!spf_scan_session_stop(session,now));
+		else
+			assert(!spf_scan_session_schedule(session,now,now,&choice));
+		assert(!spf_scan_session_take_output(session,&output));
+		assert(!spf_scan_visit_encode(wire,sizeof(wire),&output.record));
+		assert(!spf_scan_visit_decode(&visit,wire,sizeof(wire)));
+		assert(visit.target == target && visit.result == SPF_VISIT_COMPLETE && visit.dwell_ms == ms);
+		assert(visit.valid_end == boundary && visit.valid_end - visit.valid_start == 10000U * ms);
+		assert(visit.valid_start - visit.transition_after >= 200000 && !visit.missing_samples_before);
+		assert(visit.iq_bytes == 80000U * ms);
+		if (ms == 100) assert(output.slice_count == 6);
+		for (unsigned i = 0; i < output.slice_count; i++)
+			bytes += output.slices[i].bytes;
+		assert(bytes == visit.iq_bytes);
+		iq_bytes += bytes;
+		if (!all_long && count == 48 && v == 47) fixture("visit8",wire,sizeof(wire));
+		visit.dwell_ms += (ms == 100 ? -1 : 1);
+		assert(spf_scan_visit_encode(wire,sizeof(wire),&visit));
+		assert(!spf_scan_session_complete_output(session,v));
+		assert(!spf_scan_session_status(session,&query,&status));
+	}
+	assert(!spf_scan_session_terminal(session,&terminal));
+	assert(terminal.protocol_version == 8 && terminal.delivered == count * 2 && terminal.iq_bytes == iq_bytes);
+	assert(!spf_scan_terminal_encode(wire,sizeof(wire),&terminal));
+	if (!all_long && count == 48) fixture("terminal8",wire,SPF_SCAN_TERMINAL_BYTES);
+	assert(!spf_scan_session_destroy(session));
+}
+
 int main(int argc, char **argv)
 {
 	if (argc==2) fixture_directory=argv[1];
 	protocol(); wrap_and_delayed_readers();
-	for (unsigned version = 6; version <= 7; version++) {
+	for (unsigned version = 6; version <= 8; version++) {
 		failures_and_cleanup(version);
 		cancellation_and_pressure(version);
 	}
 	for (unsigned count = 1; count <= 48; count++)
 		variable_round_robin(count);
+	for (unsigned count = 1; count <= 48; count++) target_dwells(count, false);
+	target_dwells(48, true);
+	puts("PASS: v8 target dwell 20..100ms, split refills, repeated IFs, 1..48 rows, all-100 and alternating");
 	struct spf_scan_setup invalid = ordered_setup(7, 1);
 	invalid.target_count = 0;
 	assert(spf_scan_setup_validate(&invalid));

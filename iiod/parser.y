@@ -82,6 +82,9 @@ ssize_t yy_input(yyscan_t scanner, char *buf, size_t max_size);
 %token SCANCAPS7
 %token SCANSTATUS7
 %token SCANSTOP7
+%token SCANCAPS8
+%token SCANSTATUS8
+%token SCANSTOP8
 %token SCANCAPS6
 %token SCANSTATUS6
 %token SCANSTOP6
@@ -486,6 +489,27 @@ Line:
 		char *size = $5;
 		struct parser_pdata *pdata = yyget_extra(scanner);
 		ssize_t ret = read_adaptive_scan_control(pdata, $3, strcmp(size, "48") ? 0 : 48, true, 7);
+		free(size);
+		if (ret < 0) YYABORT; else YYACCEPT;
+	}
+	| SCANCAPS8 SPACE WORD END {
+		char *capacity = $3;
+		struct parser_pdata *pdata = yyget_extra(scanner);
+		ssize_t ret = read_adaptive_scan_capabilities(pdata, strtoul(capacity, NULL, 10), 8);
+		free(capacity);
+		if (ret < 0) YYABORT; else YYACCEPT;
+	}
+	| SCANSTATUS8 SPACE DEVICE SPACE WORD END {
+		char *size = $5;
+		struct parser_pdata *pdata = yyget_extra(scanner);
+		ssize_t ret = read_adaptive_scan_control(pdata, $3, strcmp(size, "48") ? 0 : 48, false, 8);
+		free(size);
+		if (ret < 0) YYABORT; else YYACCEPT;
+	}
+	| SCANSTOP8 SPACE DEVICE SPACE WORD END {
+		char *size = $5;
+		struct parser_pdata *pdata = yyget_extra(scanner);
+		ssize_t ret = read_adaptive_scan_control(pdata, $3, strcmp(size, "48") ? 0 : 48, true, 8);
 		free(size);
 		if (ret < 0) YYABORT; else YYACCEPT;
 	}
