@@ -1915,7 +1915,7 @@ complete:
 static ssize_t send_scan_data(struct DevEntry *entry, struct ThdEntry *thd)
 {
 	struct spf_scan_session_output output;
-	uint8_t wire[SPF_SCAN_POSITION_VISIT_BYTES];
+	uint8_t wire[SPF_SCAN_VARIABLE_VISIT_BYTES];
 	size_t wire_bytes;
 	ssize_t ret;
 	unsigned int i;
@@ -1944,7 +1944,7 @@ static ssize_t send_scan_data(struct DevEntry *entry, struct ThdEntry *thd)
 	}
 	if (ret)
 		return ret;
-	wire_bytes = output.record.protocol_version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_VISIT_BYTES : SPF_SCAN_VISIT_BYTES;
+	wire_bytes = spf_scan_visit_bytes(output.record.protocol_version);
 	ret = spf_scan_visit_encode(wire, wire_bytes, &output.record);
 	if (ret)
 		goto abort;
@@ -3976,7 +3976,7 @@ ssize_t read_adaptive_scan_diagnostics(struct parser_pdata *pdata,
 }
 
 ssize_t read_adaptive_scan_control(struct parser_pdata *pdata,
-	struct iio_device *dev, size_t bytes, bool stop)
+	struct iio_device *dev, size_t bytes, bool stop, unsigned version)
 {
 	uint8_t request[SPF_SCAN_CONTROL_BYTES], wire[SPF_SCAN_STATUS_BYTES];
 	struct spf_scan_control query;
@@ -3986,6 +3986,7 @@ ssize_t read_adaptive_scan_control(struct parser_pdata *pdata,
 	if (bytes != sizeof(request)) ret = -EINVAL;
 	else if ((ret = read_all(pdata, request, sizeof(request))) < 0) ;
 	else if ((ret = spf_scan_control_decode(&query, request, sizeof(request)))) ;
+	else if (request[4] != version) ret = -EPROTO;
 	else if (!(entry = scan_control_entry_get(dev))) ret = -ENODATA;
 	else {
 		ret = iiod_buffer_metadata_scan_control(entry->metadata_provider_context, &query, stop, &status);

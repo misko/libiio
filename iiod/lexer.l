@@ -109,6 +109,9 @@ WORD (([[:alpha:]]+,)|(iio:))?(-|_|\.|[[:alnum:]])+
 <INITIAL>SCANCAPS4|scancaps4 {
 	return SCANCAPS4;
 }
+<INITIAL>SCANCAPS7|scancaps7 { return SCANCAPS7; }
+<INITIAL>SCANSTATUS7|scanstatus7 { BEGIN(WANT_DEVICE); return SCANSTATUS7; }
+<INITIAL>SCANSTOP7|scanstop7 { BEGIN(WANT_DEVICE); return SCANSTOP7; }
 <INITIAL>SCANCAPS6|scancaps6 { return SCANCAPS6; }
 <INITIAL>SCANSTATUS6|scanstatus6 { BEGIN(WANT_DEVICE); return SCANSTATUS6; }
 <INITIAL>SCANSTOP6|scanstop6 { BEGIN(WANT_DEVICE); return SCANSTOP6; }

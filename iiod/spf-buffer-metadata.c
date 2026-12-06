@@ -1312,7 +1312,7 @@ int iiod_buffer_metadata_scan_feed(void *provider_context,
 		ctx->scan_last_dma_ns = scan_monotonic_ns();
 	if (!ret && spf_scan_is_continuous(ctx->scan_setup.protocol_version)) {
 		struct spf_scan_control query={1,ctx->scan_setup.session,ctx->scan_setup.generation,1,
-			ctx->scan_setup.protocol_version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_VERSION : 0};
+			spf_scan_uses_bank(ctx->scan_setup.protocol_version) ? ctx->scan_setup.protocol_version : 0};
 		struct spf_scan_status status;
 		if (!spf_scan_session_status(ctx->scan_session,&query,&status) && status.state==4) {
 			ctx->scan_finished=true;
@@ -1548,15 +1548,16 @@ int iiod_buffer_metadata_scan_capabilities(void *wire, size_t bytes, uint16_t ve
 	if (fd < 0)
 		return -errno;
 	ret = spf_scan_radio_init(&radio, fd, NULL);
-	if (!ret && version == SPF_SCAN_POSITION_VERSION) ret = spf_scan_radio_bank_supported(&radio);
+	if (!ret && spf_scan_uses_bank(version))
+		ret = spf_scan_radio_bank_supported(&radio, version == SPF_SCAN_VARIABLE_VERSION);
 	close(fd);
 	if (ret)
 		return ret;
 	spf_scan_caps_default(&caps);
-	if (version == SPF_SCAN_POSITION_VERSION) {
-		caps.protocol_version = SPF_SCAN_POSITION_VERSION;
+	if (spf_scan_uses_bank(version)) {
+		caps.protocol_version = version;
 		caps.rate_mask = SPF_SCAN_RATE_10M;
-		caps.maximum_targets = 24;
+		caps.maximum_targets = spf_scan_target_capacity(version);
 		caps.minimum_dwell_ms = caps.maximum_dwell_ms = 20;
 		caps.maximum_duration_ms = 0;
 	} else if (version == SPF_SCAN_CONTINUOUS_ORDERED_VERSION || version == 0x105) {

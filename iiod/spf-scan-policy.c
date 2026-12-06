@@ -42,10 +42,11 @@ int spf_scan_policy_validate(const struct spf_scan_policy_config *c)
 	uint8_t digest = 0;
 	uint64_t slot;
 	if (!c || !c->session || !c->generation || !c->seed ||
-		(c->protocol_version == SPF_SCAN_POSITION_VERSION && c->source_rate_hz != 10000000) ||
-		!c->targets || c->targets > (c->protocol_version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_LOGICAL_TARGETS : SPF_SCAN_TARGETS) ||
+		(spf_scan_uses_bank(c->protocol_version) && c->source_rate_hz != 10000000) ||
+		!c->targets || c->targets > spf_scan_target_capacity(c->protocol_version) ||
 		(spf_scan_is_continuous(c->protocol_version) ?
-		 c->duration_ms != 0 || c->dwell_ms != 20 || c->targets != (c->protocol_version == SPF_SCAN_POSITION_VERSION ? 24U : 8U) ||
+		 c->duration_ms != 0 || c->dwell_ms != 20 || (c->protocol_version != SPF_SCAN_VARIABLE_VERSION &&
+		  c->targets != spf_scan_target_capacity(c->protocol_version)) ||
 		 (c->source_rate_hz != 1250000 && c->source_rate_hz != 2500000 &&
 		  c->source_rate_hz != 5000000 && c->source_rate_hz != 7500000 &&
 		  c->source_rate_hz != 10000000) || c->maximum_boost != 1 :
@@ -233,7 +234,7 @@ int spf_scan_policy_select(struct spf_scan_policy *p, uint64_t now,
 			return -ETIME;
 		p->selection = (struct spf_scan_choice) {
 			.visit = p->visit_count, .selection_counter = now,
-			.target = chosen, .eligible_mask = 1U << chosen,
+			.target = chosen, .eligible_mask = UINT64_C(1) << chosen,
 			.effective_weight = SPF_SCAN_WEIGHT_ONE, .dwell_ms = 20,
 			.deadline_forced = true,
 		};

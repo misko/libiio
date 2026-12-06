@@ -12,7 +12,8 @@
  * owner UAPI, including immutable original CRCs and mutable post-ALC CRCs. */
 static uint64_t now, generations[8];
 static uint32_t mappings[8];
-static struct adi_rx_counter_bank_config bank;
+static struct adi_rx_counter_bank_profile bank_profiles[48];
+static unsigned bank_count;
 static unsigned fault, acquired, released, calls;
 static uint8_t iq[600000 * 8];
 static const char *fixture_directory;
@@ -51,36 +52,54 @@ static int mock_ioctl(int fd, unsigned long request, void *argument)
 			.maximum_profiles=8,.source_counter_bits=32,.frequency_resolution_hz=2};
 		return 0;
 	}
-	if (request == ADI_RX_COUNTER_IOC_GET_BANK_CAPS) {
+	if (request == ADI_RX_COUNTER_IOC_GET_BANK_CAPS || request == ADI_RX_COUNTER_IOC_GET_BANK_CAPS_V2) {
+		bool variable = request == ADI_RX_COUNTER_IOC_GET_BANK_CAPS_V2;
 		struct adi_rx_counter_bank_caps *c = argument;
 		if (fault == 1) { errno = ENOTTY; return -1; }
 		*c = (struct adi_rx_counter_bank_caps){.magic=ADI_RX_COUNTER_MAGIC,
-			.version=1,.size=sizeof(*c),.features=ADI_RX_COUNTER_BANK_FEATURES,
-			.maximum_targets=24,.maximum_profiles=8,.profile_bytes=16,.source_counter_bits=32};
+			.version=variable ? 2 : 1,.size=sizeof(*c),.features=ADI_RX_COUNTER_BANK_FEATURES,
+			.maximum_targets=variable ? 48 : 24,.maximum_profiles=8,.profile_bytes=16,.source_counter_bits=32};
 		return 0;
 	}
 	if (request == ADI_RX_COUNTER_IOC_ACQUIRE) { acquired++; return 0; }
-	if (request == ADI_RX_COUNTER_IOC_CONFIGURE_BANK) {
-		bank = *(struct adi_rx_counter_bank_config *)argument;
-		assert(bank.target_count == 24 && bank.size == sizeof(bank));
-		for (unsigned i=0;i<24;i++) assert(bank.profiles[i].crc32 == crc32(bank.profiles[i].values,16));
-		for (unsigned i=0;i<8;i++) { generations[i]=1; mappings[i]=i; }
+	if (request == ADI_RX_COUNTER_IOC_CONFIGURE_BANK || request == ADI_RX_COUNTER_IOC_CONFIGURE_BANK_V2) {
+		if (request == ADI_RX_COUNTER_IOC_CONFIGURE_BANK) {
+			const struct adi_rx_counter_bank_config *bank = argument;
+			assert(bank->version == 1 && bank->size == sizeof(*bank) && bank->target_count == 24);
+			bank_count = bank->target_count;
+			memcpy(bank_profiles, bank->profiles, sizeof(bank->profiles));
+		} else {
+			const struct adi_rx_counter_bank_config_v2 *bank = argument;
+			const struct adi_rx_counter_bank_profile zero = { 0 };
+			assert(bank->version == 2 && bank->size == sizeof(*bank));
+			bank_count = bank->target_count;
+			assert(bank_count > 0 && bank_count <= 48);
+			memcpy(bank_profiles, bank->profiles, sizeof(bank->profiles));
+			for (unsigned i = bank_count; i < 48; i++)
+				assert(!memcmp(&bank_profiles[i], &zero, sizeof(zero)));
+		}
+		for (unsigned i = 0; i < bank_count; i++)
+			assert(bank_profiles[i].crc32 == crc32(bank_profiles[i].values, 16));
+		for (unsigned i = 0; i < 8; i++) {
+			generations[i] = i < bank_count ? 1 : 0;
+			mappings[i] = i < bank_count ? i : UINT32_MAX;
+		}
 		return 0;
 	}
 	if (request == ADI_RX_COUNTER_IOC_REPLACE_RECALL) {
 		struct adi_rx_counter_bank_recall *r = argument;
 		uint32_t t = r->logical_target, p = r->profile;
 		calls++;
-		assert(t<24 && p==t%8 && r->expected_generation==generations[p]);
-		assert(r->requested_frequency_hz==bank.profiles[t].frequency_hz);
+		assert(t<bank_count && p==t%8 && r->expected_generation==generations[p]);
+		assert(r->requested_frequency_hz==bank_profiles[t].frequency_hz);
 		if (fault==2 || fault==3 || fault==7) {
 			errno = fault==2 ? EIO : fault==3 ? ESTALE : ETIMEDOUT; return -1;
 		}
 		if (mappings[p]!=t) { generations[p]++; mappings[p]=t; }
 		r->slot_generation=generations[p];
-		r->frequency_hz=bank.profiles[t].frequency_hz + (fault==4 ? 1000000 : 0);
-		r->profile_identity_crc32=bank.profiles[t].crc32 ^ (fault==5 ? 1 : 0);
-		r->profile_crc32=bank.profiles[t].crc32 ^ UINT32_C(0x1234);
+		r->frequency_hz=bank_profiles[t].frequency_hz + (fault==4 ? 1000000 : 0);
+		r->profile_identity_crc32=bank_profiles[t].crc32 ^ (fault==5 ? 1 : 0);
+		r->profile_crc32=bank_profiles[t].crc32 ^ UINT32_C(0x1234);
 		if (fault==6) r->slot_generation++;
 		r->counter_before=(uint32_t)(now+100);
 		r->load_after=(uint32_t)(now+400);
@@ -104,22 +123,27 @@ static int release_block(void *ctx, uintptr_t token)
 	(void)ctx; assert(token); return 0;
 }
 
-static struct spf_scan_setup setup(void)
+static struct spf_scan_setup ordered_setup(unsigned version, unsigned count)
 {
-	struct spf_scan_setup s = {.protocol_version=6,.session=1,.generation=2,.seed=3,
+	struct spf_scan_setup s = {.protocol_version=version,.session=1,.generation=2,.seed=3,
 		.source_rate_hz=10000000,.analog_bandwidth_hz=8000000,.duration_ms=0,
 		.dwell_ms=20,.transition_budget_ms=20,.maximum_revisit_ms=3000,
 		.feedback_age_ms=1000,.application_delay_ms=1000,.decay_ms=5000,.maximum_boost=1,
 		.maximum_queue_bytes=200000000,.maximum_queue_age_ms=10000,.maximum_queue_visits=64,
-		.target_count=24,.rx_mask=3,.format=1,.flags=1};
+		.target_count=count,.rx_mask=3,.format=1,.flags=1};
 	memset(s.analysis_digest,0x47,32);
-	for (unsigned i=0;i<24;i++) {
+	for (unsigned i=0;i<count;i++) {
 		s.targets[i]=(struct spf_scan_target){.channel=i,.profile=i%8,
 			.frequency_hz=1081328125U+i*15000000U,.baseline_weight=1};
 		for (unsigned j=0;j<16;j++) s.targets[i].profile_values[j]=(uint8_t)(i*17+j);
 		s.targets[i].profile_crc32=crc32(s.targets[i].profile_values,16);
 	}
 	return s;
+}
+
+static struct spf_scan_setup setup(void)
+{
+	return ordered_setup(6, 24);
 }
 
 static struct spf_scan_session_runtime runtime(void)
@@ -162,7 +186,7 @@ static void check_output(struct spf_scan_session *session, uint64_t visit)
 	assert(!spf_scan_session_take_output(session,&out));
 	assert(out.record.visit==visit && out.record.target==visit%24 && out.record.profile==visit%8);
 	assert(out.record.slot_generation==1+(visit>=8 ? (visit-8)/8+1 : 0));
-	assert(out.record.profile_identity_crc32==bank.profiles[visit%24].crc32);
+	assert(out.record.profile_identity_crc32==bank_profiles[visit%24].crc32);
 	assert(out.record.profile_crc32==(out.record.profile_identity_crc32^UINT32_C(0x1234)));
 	assert(out.record.frequency_hz==out.record.verified_frequency_hz);
 	assert(out.record.valid_end-out.record.valid_start==200000 && out.record.iq_bytes==1600000);
@@ -228,17 +252,17 @@ static void wrap_and_delayed_readers(void)
 	assert(!spf_scan_session_destroy(session));
 }
 
-static void failures_and_cleanup(void)
+static void failures_and_cleanup(unsigned version)
 {
 	for (unsigned f=1;f<=7;f++) {
-		struct spf_scan_setup s=setup();
+		struct spf_scan_setup s=ordered_setup(version, version == 7 ? 48 : 24);
 		struct spf_scan_session_runtime r=runtime();
 		struct spf_scan_session *session=NULL;
 		struct spf_scan_radio radio;
 		struct spf_scan_choice choice;
 		struct spf_scan_session_output out;
 		struct spf_scan_terminal terminal;
-		uint8_t wire[224];
+		uint8_t wire[SPF_SCAN_VARIABLE_VISIT_BYTES];
 		unsigned before=acquired, restored=released;
 		now=UINT64_C(0x1ffff0000); fault=f;
 		assert(!spf_scan_radio_init(&radio,31,mock_ioctl));
@@ -260,17 +284,17 @@ static void failures_and_cleanup(void)
 	fault=0;
 }
 
-static void cancellation_and_pressure(void)
+static void cancellation_and_pressure(unsigned version)
 {
 	for (unsigned mode=0;mode<3;mode++) {
-		struct spf_scan_setup s=setup();
+		struct spf_scan_setup s=ordered_setup(version, version == 7 ? 48 : 24);
 		struct spf_scan_session_runtime r=runtime();
 		struct spf_scan_session *session;
 		struct spf_scan_radio radio;
 		struct spf_scan_choice choice;
 		struct spf_scan_session_output out;
 		struct spf_scan_terminal terminal;
-		uint8_t wire[224];
+		uint8_t wire[SPF_SCAN_VARIABLE_VISIT_BYTES];
 		now=UINT64_C(0x1ffff0000); fault=0;
 		if (mode==2) s.maximum_queue_visits=1;
 		if (mode==1) r.block_samples=100000;
@@ -311,10 +335,101 @@ static void cancellation_and_pressure(void)
 	}
 }
 
+static void variable_round_robin(unsigned count)
+{
+	struct spf_scan_setup s = ordered_setup(7, count), decoded_setup;
+	struct spf_scan_session_runtime r = runtime();
+	struct spf_scan_session *session;
+	struct spf_scan_radio radio;
+	struct spf_scan_choice choice;
+	struct spf_scan_session_output output;
+	struct spf_scan_visit_record decoded;
+	struct spf_scan_status status;
+	struct spf_scan_control query = {.request=9, .session=1, .generation=2, .flags=1, .protocol_version=7};
+	struct spf_scan_terminal terminal;
+	uint8_t setup_wire[SPF_SCAN_VARIABLE_SETUP_BYTES], wire[SPF_SCAN_VARIABLE_VISIT_BYTES];
+	uint32_t expected_target[8];
+	uint64_t expected_generation[8];
+
+	assert(!spf_scan_setup_encode(setup_wire, sizeof(setup_wire), &s));
+	assert(!spf_scan_setup_decode(&decoded_setup, setup_wire, sizeof(setup_wire)));
+	assert(decoded_setup.protocol_version == 7 && decoded_setup.target_count == count);
+	if (count == 48) fixture("setup7", setup_wire, sizeof(setup_wire));
+	if (count < 48) {
+		s.targets[count].frequency_hz = 1;
+		assert(spf_scan_setup_validate(&s));
+		s.targets[count].frequency_hz = 0;
+	}
+	for (unsigned i = 0; i < 8; i++) {
+		expected_target[i] = i;
+		expected_generation[i] = 1;
+	}
+	now = UINT64_C(0xffff0000);
+	fault = 0;
+	assert(!spf_scan_radio_init(&radio, 31, mock_ioctl));
+	assert(!spf_scan_session_create(&session, &s, &r, &radio, now));
+	assert(radio.bank_count == count);
+	assert(!spf_scan_session_schedule(session, now, now, &choice));
+	query.protocol_version = 6;
+	assert(spf_scan_session_status(session, &query, &status) == -ESTALE);
+	query.protocol_version = 7;
+	for (unsigned visit = 0; visit < 2 * count + 1; visit++) {
+		unsigned target = visit % count, slot = target % 8;
+		assert(choice.target == target && choice.eligible_mask == (UINT64_C(1) << target));
+		if (expected_target[slot] != target) {
+			expected_target[slot] = target;
+			expected_generation[slot]++;
+		}
+		assert(!spf_scan_session_feed(session, visit + 1, iq, now, 600000));
+		now += 600000;
+		if (visit == 2 * count)
+			assert(!spf_scan_session_stop(session, now));
+		else
+			assert(!spf_scan_session_schedule(session, now, now, &choice));
+		assert(!spf_scan_session_take_output(session, &output));
+		assert(!spf_scan_visit_encode(wire, sizeof(wire), &output.record));
+		assert(!spf_scan_visit_decode(&decoded, wire, sizeof(wire)));
+		assert(decoded.target_count == count && decoded.target == target && decoded.profile == slot);
+		assert(decoded.slot_generation == expected_generation[slot] && decoded.sweep == visit / count);
+		assert(decoded.eligible_mask == (UINT64_C(1) << target));
+		assert(decoded.frequency_hz == decoded.verified_frequency_hz && decoded.frequency_hz == s.targets[target].frequency_hz);
+		assert(decoded.valid_end - decoded.valid_start == 200000 && decoded.iq_bytes == 1600000);
+		assert(decoded.valid_start - decoded.transition_after >= 200000);
+		if (count == 48 && visit == 47) {
+			fixture("visit7", wire, sizeof(wire));
+			decoded.target_count = 47;
+			assert(spf_scan_visit_encode(wire, sizeof(wire), &decoded));
+			decoded.target_count = 48;
+			decoded.eligible_mask = 1;
+			assert(spf_scan_visit_encode(wire, sizeof(wire), &decoded));
+		}
+		assert(!spf_scan_session_complete_output(session, visit));
+		assert(!spf_scan_session_status(session, &query, &status));
+		assert(status.sweep == status.planned / count);
+	}
+	assert(!spf_scan_session_terminal(session, &terminal));
+	assert(terminal.protocol_version == 7 && terminal.delivered == 2 * count + 1 && terminal.flags == 1);
+	assert(!spf_scan_terminal_encode(wire, sizeof(wire), &terminal));
+	if (count == 48) fixture("terminal7", wire, SPF_SCAN_TERMINAL_BYTES);
+	assert(!spf_scan_session_destroy(session));
+}
+
 int main(int argc, char **argv)
 {
 	if (argc==2) fixture_directory=argv[1];
-	protocol(); wrap_and_delayed_readers(); failures_and_cleanup(); cancellation_and_pressure();
+	protocol(); wrap_and_delayed_readers();
+	for (unsigned version = 6; version <= 7; version++) {
+		failures_and_cleanup(version);
+		cancellation_and_pressure(version);
+	}
+	for (unsigned count = 1; count <= 48; count++)
+		variable_round_robin(count);
+	struct spf_scan_setup invalid = ordered_setup(7, 1);
+	invalid.target_count = 0;
+	assert(spf_scan_setup_validate(&invalid));
+	invalid.target_count = 49;
+	assert(spf_scan_setup_validate(&invalid));
+	puts("PASS: v7 1..48 plans, exact geometry, counter/slot wrap, 48-bit masks, fault and restore");
 	puts("PASS: v6 profiles, 10000 ordered visits, wraps, delayed receipts, injected failures and restoration");
 	return 0;
 }

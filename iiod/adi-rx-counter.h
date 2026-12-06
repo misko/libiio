@@ -213,4 +213,22 @@ struct adi_rx_counter_bank_recall {
 	_IOW('T', 0x29, struct adi_rx_counter_bank_config)
 #define ADI_RX_COUNTER_IOC_REPLACE_RECALL \
 	_IOWR('T', 0x2a, struct adi_rx_counter_bank_recall)
+/* Variable-length banks preserve the legacy 24-entry bank contract. Only
+ * profiles[0..target_count-1] are active. Every byte in the tail must be
+ * zero. GET_BANK_CAPS_V2 advertises the maximum target count. After setup
+ * min(target_count, 8) slots are resident at generation 1. Both bank APIs
+ * use the original REPLACE_RECALL request and its version 1 receipt.
+ */
+#define ADI_RX_COUNTER_BANK_VERSION_V2 2U
+#define ADI_RX_COUNTER_BANK_MAX_TARGETS_V2 48U
+struct adi_rx_counter_bank_config_v2 {
+	__u32 magic;
+	__u16 version, size;
+	__u32 target_count, reserved;
+	struct adi_rx_counter_bank_profile profiles[ADI_RX_COUNTER_BANK_MAX_TARGETS_V2];
+};
+#define ADI_RX_COUNTER_IOC_GET_BANK_CAPS_V2 \
+	_IOR('T', 0x2b, struct adi_rx_counter_bank_caps)
+#define ADI_RX_COUNTER_IOC_CONFIGURE_BANK_V2 \
+	_IOW('T', 0x2c, struct adi_rx_counter_bank_config_v2)
 #endif

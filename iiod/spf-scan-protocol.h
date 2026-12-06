@@ -48,8 +48,10 @@
 #define SPF_SCAN_CAPS_BYTES 96U
 #define SPF_SCAN_SETUP_BYTES 352U
 #define SPF_SCAN_POSITION_SETUP_BYTES 1120U
+#define SPF_SCAN_VARIABLE_SETUP_BYTES 2080U
 #define SPF_SCAN_VISIT_BYTES 160U
 #define SPF_SCAN_POSITION_VISIT_BYTES 224U
+#define SPF_SCAN_VARIABLE_VISIT_BYTES 232U
 #define SPF_SCAN_FEEDBACK_BYTES 112U
 #define SPF_SCAN_ACK_BYTES 96U
 #define SPF_SCAN_TERMINAL_BYTES 128U
@@ -138,7 +140,9 @@ struct spf_scan_visit_record {
 	uint64_t transition_before, transition_after, valid_start, valid_end;
 	uint64_t frequency_hz, iq_bytes, missing_samples_before;
 	uint32_t analog_bandwidth_hz, source_rate_hz;
-	uint32_t target, profile, result, eligible_mask, effective_weight;
+	uint32_t target, profile, result, effective_weight;
+	uint32_t target_count; /* v7 plan length */
+	uint64_t eligible_mask;
 	uint32_t profile_crc32, flags;
 	uint64_t gain_counter;
 	uint32_t gain_read_duration_ns;
@@ -158,6 +162,7 @@ struct spf_scan_terminal {
 	uint16_t protocol_version; /* legacy terminal remains version 1 */
 };
 
+size_t spf_scan_visit_bytes(uint16_t version);
 void spf_scan_caps_default(struct spf_scan_caps *caps);
 int spf_scan_setup_validate(const struct spf_scan_setup *setup);
 int spf_scan_setup_policy(const struct spf_scan_setup *setup,

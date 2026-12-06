@@ -160,7 +160,8 @@ int spf_scan_session_create(struct spf_scan_session **out,
 	int ret;
 
 	if (!out || !setup || !runtime || !radio || !runtime->release_block ||
-	    (runtime->bytes_per_sample != 4 && runtime->bytes_per_sample != 8))
+	    (runtime->bytes_per_sample != 4 && runtime->bytes_per_sample != 8) ||
+	    (setup->protocol_version == SPF_SCAN_VARIABLE_VERSION && runtime->bytes_per_sample != 8))
 		return -EINVAL;
 	ret = spf_scan_setup_validate(setup);
 	if (ret)
@@ -207,8 +208,8 @@ int spf_scan_session_create(struct spf_scan_session **out,
 		profiles[i].crc32 = setup->targets[i].profile_crc32;
 		memcpy(profiles[i].values, setup->targets[i].profile_values, 16);
 	}
-	if (setup->protocol_version == SPF_SCAN_POSITION_VERSION) {
-		ret = spf_scan_radio_bank_supported(radio);
+	if (spf_scan_uses_bank(setup->protocol_version)) {
+		ret = spf_scan_radio_bank_supported(radio, setup->protocol_version == SPF_SCAN_VARIABLE_VERSION);
 		if (ret) goto restore;
 	}
 	ret = spf_scan_radio_acquire(radio, setup->source_rate_hz,
@@ -220,8 +221,9 @@ int spf_scan_session_create(struct spf_scan_session **out,
 	ret = spf_scan_radio_diag_context(radio, setup->session, UINT64_MAX);
 	if (ret)
 		goto restore;
-	ret = setup->protocol_version == SPF_SCAN_POSITION_VERSION ?
-		spf_scan_radio_configure_bank(radio, profiles, setup->target_count) :
+	ret = spf_scan_uses_bank(setup->protocol_version) ?
+		spf_scan_radio_configure_bank(radio, profiles, setup->target_count,
+			setup->protocol_version == SPF_SCAN_VARIABLE_VERSION) :
 		spf_scan_radio_configure(radio, profiles, setup->target_count);
 	if (ret)
 		goto restore;
@@ -343,7 +345,7 @@ int spf_scan_session_schedule(struct spf_scan_session *session,
 	memset(entry, 0, sizeof(*entry));
 	entry->choice = selected;
 	samples = (uint32_t)ticks(session, selected.dwell_ms);
-	if (session->setup.protocol_version != SPF_SCAN_POSITION_VERSION &&
+	if (!spf_scan_uses_bank(session->setup.protocol_version) &&
 	    session->current_profile_valid &&
 	    session->current_profile == session->setup.targets[selected.target].profile) {
 		/* The shared LO is already at this target.  Do not manufacture an
@@ -359,7 +361,7 @@ int spf_scan_session_schedule(struct spf_scan_session *session,
 		ret = spf_scan_radio_diag_context(session->radio,
 			session->setup.session, selected.visit);
 		if (!ret)
-			ret = session->setup.protocol_version == SPF_SCAN_POSITION_VERSION ?
+			ret = spf_scan_uses_bank(session->setup.protocol_version) ?
 				spf_scan_radio_recall_bank(session->radio, selected.target, counter_anchor, &recall) :
 				spf_scan_radio_recall(session->radio,
 					session->setup.targets[selected.target].profile, counter_anchor, &recall);
@@ -587,6 +589,7 @@ static void make_record(const struct spf_scan_session *session,
 		.verified_frequency_hz = entry->recall.frequency_hz,
 		.profile_identity_crc32 = entry->recall.profile_identity_crc32,
 		.sweep = entry->choice.visit / session->setup.target_count,
+		.target_count = session->setup.target_count,
 		.rx_mask = session->setup.rx_mask,
 		.gain_counter = entry->gain.valid ? entry->gain.counter : 0,
 		.gain_read_duration_ns = entry->gain.valid ?
@@ -898,7 +901,7 @@ int spf_scan_session_terminal(struct spf_scan_session *session,
 		.error = session->failed || session->cancelled_session ?
 			session->error : 0,
 		.flags = TERMINAL_FLAG_RESTORED,
-		.protocol_version = session->setup.protocol_version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_VERSION : 0,
+		.protocol_version = spf_scan_uses_bank(session->setup.protocol_version) ? session->setup.protocol_version : 0,
 	};
 	session->terminal_taken = true;
 	return 0;
@@ -910,7 +913,7 @@ int spf_scan_session_status(struct spf_scan_session *s,
 	if (!s || !q || !out || !spf_scan_is_continuous(s->setup.protocol_version))
 		return -EOPNOTSUPP;
 	if (q->session != s->setup.session || q->generation != s->setup.generation ||
-	    (q->protocol_version == SPF_SCAN_POSITION_VERSION) != (s->setup.protocol_version == SPF_SCAN_POSITION_VERSION))
+	    (q->protocol_version ? q->protocol_version : SPF_SCAN_CONTINUOUS_ORDERED_VERSION) != s->setup.protocol_version)
 		return -ESTALE;
 	*out = (struct spf_scan_status){
 		.identity = *q, .planned = s->ledger_count, .delivered = s->delivered,

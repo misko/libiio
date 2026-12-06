@@ -155,56 +155,80 @@ int spf_scan_radio_acquire(struct spf_scan_radio *radio, uint32_t source_rate_hz
 	return 0;
 }
 
-int spf_scan_radio_bank_supported(struct spf_scan_radio *radio)
+int spf_scan_radio_bank_supported(struct spf_scan_radio *radio, bool variable)
 {
 	struct adi_rx_counter_bank_caps caps = { 0 };
 	if (!radio || !radio->call_ioctl)
 		return -EINVAL;
-	if (radio->call_ioctl(radio->fd, ADI_RX_COUNTER_IOC_GET_BANK_CAPS, &caps) < 0)
+	unsigned long command = variable ? ADI_RX_COUNTER_IOC_GET_BANK_CAPS_V2 : ADI_RX_COUNTER_IOC_GET_BANK_CAPS;
+	if (radio->call_ioctl(radio->fd, command, &caps) < 0)
 		return -errno;
-	if (caps.magic != ADI_RX_COUNTER_MAGIC || caps.version != ADI_RX_COUNTER_BANK_VERSION ||
+	if (caps.magic != ADI_RX_COUNTER_MAGIC || caps.version != (variable ? ADI_RX_COUNTER_BANK_VERSION_V2 : ADI_RX_COUNTER_BANK_VERSION) ||
 	    caps.size != sizeof(caps) || caps.features != ADI_RX_COUNTER_BANK_FEATURES ||
-	    caps.maximum_targets != 24 || caps.maximum_profiles != 8 ||
+	    caps.maximum_targets != (variable ? ADI_RX_COUNTER_BANK_MAX_TARGETS_V2 : ADI_RX_COUNTER_BANK_TARGETS) ||
+	    caps.maximum_profiles != ADI_RX_COUNTER_BANK_PROFILES ||
 	    caps.profile_bytes != 16 || caps.source_counter_bits != 32 || caps.reserved)
 		return -EPROTO;
 	return 0;
 }
 
 int spf_scan_radio_configure_bank(struct spf_scan_radio *radio,
-	const struct spf_scan_radio_profile *profiles, size_t profile_count)
+	const struct spf_scan_radio_profile *profiles, size_t profile_count, bool variable)
 {
-	struct adi_rx_counter_bank_config config = {
-		.magic = ADI_RX_COUNTER_MAGIC, .version = ADI_RX_COUNTER_BANK_VERSION,
-		.size = sizeof(config), .target_count = 24,
-	};
+	union {
+		struct adi_rx_counter_bank_config fixed;
+		struct adi_rx_counter_bank_config_v2 variable;
+	} config = { 0 };
+	struct adi_rx_counter_bank_profile *images;
+	unsigned long command;
 	unsigned i;
 	int ret;
-	if (!radio || !profiles || profile_count != 24 || !radio->acquired ||
-	    radio->configured || radio->faulted || radio->released)
+
+	if (!radio || !profiles || !radio->acquired || radio->configured ||
+	    radio->faulted || radio->released || !profile_count ||
+	    profile_count > ADI_RX_COUNTER_BANK_MAX_TARGETS_V2 ||
+	    (!variable && profile_count != ADI_RX_COUNTER_BANK_TARGETS))
 		return -EINVAL;
-	ret = spf_scan_radio_bank_supported(radio);
+	ret = spf_scan_radio_bank_supported(radio, variable);
 	if (ret)
 		return ret;
-	for (i = 0; i < 24; i++) {
-		if (profiles[i].profile != i % 8)
-			return -EINVAL;
-		config.profiles[i].frequency_hz = profiles[i].frequency_hz;
-		config.profiles[i].crc32 = profiles[i].crc32;
-		memcpy(config.profiles[i].values, profiles[i].values, 16);
+	if (variable) {
+		config.variable.magic = ADI_RX_COUNTER_MAGIC;
+		config.variable.version = ADI_RX_COUNTER_BANK_VERSION_V2;
+		config.variable.size = sizeof(config.variable);
+		config.variable.target_count = profile_count;
+		images = config.variable.profiles;
+		command = ADI_RX_COUNTER_IOC_CONFIGURE_BANK_V2;
+	} else {
+		config.fixed.magic = ADI_RX_COUNTER_MAGIC;
+		config.fixed.version = ADI_RX_COUNTER_BANK_VERSION;
+		config.fixed.size = sizeof(config.fixed);
+		config.fixed.target_count = profile_count;
+		images = config.fixed.profiles;
+		command = ADI_RX_COUNTER_IOC_CONFIGURE_BANK;
 	}
-	if (radio->call_ioctl(radio->fd, ADI_RX_COUNTER_IOC_CONFIGURE_BANK, &config) < 0) {
+	for (i = 0; i < profile_count; i++) {
+		if (profiles[i].profile != i % ADI_RX_COUNTER_BANK_PROFILES)
+			return -EINVAL;
+		images[i].frequency_hz = profiles[i].frequency_hz;
+		images[i].crc32 = profiles[i].crc32;
+		memcpy(images[i].values, profiles[i].values, sizeof(images[i].values));
+	}
+	if (radio->call_ioctl(radio->fd, command, &config) < 0) {
 		radio->faulted = true;
 		return -errno;
 	}
-	for (i = 0; i < 24; i++) {
+	for (i = 0; i < profile_count; i++) {
 		radio->bank_frequency_hz[i] = profiles[i].frequency_hz;
 		radio->bank_crc32[i] = profiles[i].crc32;
 	}
-	for (i = 0; i < 8; i++) {
+	radio->profile_mask = 0;
+	for (i = 0; i < profile_count && i < ADI_RX_COUNTER_BANK_PROFILES; i++) {
 		radio->slot_target[i] = i;
 		radio->slot_generation[i] = 1;
+		radio->profile_mask |= 1U << i;
 	}
-	radio->profile_mask = 0xff;
+	radio->bank_count = profile_count;
 	radio->bank_mode = radio->configured = true;
 	return 0;
 }
@@ -219,7 +243,7 @@ int spf_scan_radio_recall_bank(struct spf_scan_radio *radio, uint32_t target,
 	uint64_t before, load_after, recall_before, after, expected;
 	uint32_t slot = target % 8;
 	int ret;
-	if (!radio || !receipt || target >= 24 || !radio->bank_mode ||
+	if (!radio || !receipt || target >= radio->bank_count || !radio->bank_mode ||
 	    !radio->configured || radio->faulted || radio->released)
 		return -EINVAL;
 	if (radio->slot_generation[slot] == UINT64_MAX)

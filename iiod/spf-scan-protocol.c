@@ -81,9 +81,9 @@ static int check(const uint8_t *p, size_t actual, size_t expected,
 		bool adaptive = magic == MAGIC_CAPS || magic == MAGIC_SETUP || magic == MAGIC_VISIT;
 		bool control = magic == UINT32_C(0x51435053) || magic == UINT32_C(0x53435053);
 		bool supported = version == SPF_SCAN_PROTOCOL_VERSION ||
-			(adaptive && version >= SPF_SCAN_RUNTIME_RATE_VERSION && version <= SPF_SCAN_POSITION_VERSION) ||
+			(adaptive && version >= SPF_SCAN_RUNTIME_RATE_VERSION && version <= SPF_SCAN_VARIABLE_VERSION) ||
 			(control && spf_scan_is_continuous(version)) ||
-			(magic == MAGIC_TERMINAL && version == SPF_SCAN_POSITION_VERSION);
+			(magic == MAGIC_TERMINAL && spf_scan_uses_bank(version));
 		if (get32(p) != magic || !supported || (uint16_t)(p[6] | p[7] << 8) != expected)
 			return -EPROTONOSUPPORT;
 	}
@@ -193,7 +193,7 @@ static bool rate_valid(uint32_t rate, uint16_t version)
 		return (rate_flag(rate) & SPF_SCAN_RATE_MASK_FIXED) != 0;
 	if (version == SPF_SCAN_RANDOM_DWELL_VERSION)
 		return (rate_flag(rate) & SPF_SCAN_RATE_MASK_RANDOM_DWELL) != 0;
-	if (version == SPF_SCAN_POSITION_VERSION)
+	if (spf_scan_uses_bank(version))
 		return rate == 10000000;
 	if (version == SPF_SCAN_CONTINUOUS_ORDERED_VERSION)
 		return (rate_flag(rate) & SPF_SCAN_RATE_MASK_CONTINUOUS) != 0;
@@ -222,7 +222,7 @@ int spf_scan_control_encode(void *wire, size_t bytes, const struct spf_scan_cont
 	if (bytes < SPF_SCAN_CONTROL_BYTES) return -ENOSPC;
 	memset(p, 0, SPF_SCAN_CONTROL_BYTES);
 	header(p, UINT32_C(0x51435053), SPF_SCAN_CONTROL_BYTES, q->flags);
-	rate_header(p, q->protocol_version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_VERSION : SPF_SCAN_CONTINUOUS_ORDERED_VERSION);
+	rate_header(p, spf_scan_uses_bank(q->protocol_version) ? q->protocol_version : SPF_SCAN_CONTINUOUS_ORDERED_VERSION);
 	put64(p + 16, q->request); put64(p + 24, q->session); put64(p + 32, q->generation);
 	put32(p + 44, crc32(p, 44));
 	return 0;
@@ -238,18 +238,19 @@ int spf_scan_control_decode(struct spf_scan_control *q, const void *wire, size_t
 	ret = check(p, bytes, SPF_SCAN_CONTROL_BYTES, UINT32_C(0x51435053), flags);
 	if (ret) return ret;
 	if (!q || !spf_scan_is_continuous(p[4]) || get32(p + 40) || !get64(p + 16) || !get64(p + 24) || !get64(p + 32)) return -EINVAL;
-	*q = (struct spf_scan_control){ get64(p + 16), get64(p + 24), get64(p + 32), flags, p[4] == SPF_SCAN_POSITION_VERSION ? p[4] : 0 };
+	*q = (struct spf_scan_control){ get64(p + 16), get64(p + 24), get64(p + 32), flags, spf_scan_uses_bank(p[4]) ? p[4] : 0 };
 	return 0;
 }
 int spf_scan_status_encode(void *wire, size_t bytes, const struct spf_scan_status *s)
 {
 	uint8_t *p = wire;
 	if (!p || !s || !s->identity.request || !s->identity.session || !s->identity.generation || s->state < 1 || s->state > 4) return -EINVAL;
-	if (s->identity.protocol_version == SPF_SCAN_POSITION_VERSION && s->target != UINT32_MAX && s->target >= 24) return -EINVAL;
+	if (spf_scan_uses_bank(s->identity.protocol_version) && s->target != UINT32_MAX &&
+	    s->target >= spf_scan_target_capacity(s->identity.protocol_version)) return -EINVAL;
 	if (bytes < SPF_SCAN_STATUS_BYTES) return -ENOSPC;
 	memset(p, 0, SPF_SCAN_STATUS_BYTES);
 	header(p, UINT32_C(0x53435053), SPF_SCAN_STATUS_BYTES, 1);
-	rate_header(p, s->identity.protocol_version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_VERSION : SPF_SCAN_CONTINUOUS_ORDERED_VERSION);
+	rate_header(p, spf_scan_uses_bank(s->identity.protocol_version) ? s->identity.protocol_version : SPF_SCAN_CONTINUOUS_ORDERED_VERSION);
 	put64(p+16,s->identity.request); put64(p+24,s->identity.session); put64(p+32,s->identity.generation);
 	put64(p+40,s->planned); put64(p+48,s->delivered); put64(p+56,s->counter);
 	put64(p+64,s->valid_start); put64(p+72,s->valid_end); put64(p+80,s->sweep);
@@ -265,13 +266,14 @@ int spf_scan_status_decode(struct spf_scan_status *s, const void *wire, size_t b
 	if (ret) return ret;
 	if (!s || !spf_scan_is_continuous(p[4])) return -EINVAL;
 	memset(s,0,sizeof(*s));
-	s->identity=(struct spf_scan_control){get64(p+16),get64(p+24),get64(p+32),1,p[4] == SPF_SCAN_POSITION_VERSION ? p[4] : 0};
+	s->identity=(struct spf_scan_control){get64(p+16),get64(p+24),get64(p+32),1,spf_scan_uses_bank(p[4]) ? p[4] : 0};
 	s->planned=get64(p+40); s->delivered=get64(p+48); s->counter=get64(p+56);
 	s->valid_start=get64(p+64); s->valid_end=get64(p+72); s->sweep=get64(p+80);
 	s->state=get32(p+88); s->target=get32(p+92); s->queued_visits=get32(p+96); s->error=(int32_t)get32(p+100);
 	s->terminal_state=get32(p+104); s->terminal_reason=get32(p+108); s->restore_after=get64(p+112); s->restored_flags=get32(p+120);
 	if (!s->identity.request || !s->identity.session || !s->identity.generation || s->state < 1 || s->state > 4) return -EINVAL;
-	if (s->identity.protocol_version == SPF_SCAN_POSITION_VERSION && s->target != UINT32_MAX && s->target >= 24) return -EINVAL;
+	if (spf_scan_uses_bank(s->identity.protocol_version) && s->target != UINT32_MAX &&
+	    s->target >= spf_scan_target_capacity(s->identity.protocol_version)) return -EINVAL;
 	return 0;
 }
 
@@ -304,7 +306,7 @@ static int caps_validate(const struct spf_scan_caps *caps)
 		return -EINVAL;
 	if (spf_scan_is_continuous(caps->protocol_version)) {
 		if (caps->rate_mode || caps->minimum_rate_hz || caps->maximum_rate_hz ||
-		    (caps->protocol_version == SPF_SCAN_POSITION_VERSION ? caps->rate_mask != SPF_SCAN_RATE_10M :
+		    (spf_scan_uses_bank(caps->protocol_version) ? caps->rate_mask != SPF_SCAN_RATE_10M :
 		    (caps->rate_mask != SPF_SCAN_RATE_2P5M &&
 		     caps->rate_mask != SPF_SCAN_RATE_MASK_CONTINUOUS)) || caps->minimum_dwell_ms != 20 ||
 		    caps->maximum_dwell_ms != 20 || caps->maximum_duration_ms)
@@ -337,7 +339,7 @@ static int caps_validate(const struct spf_scan_caps *caps)
 	    caps->protocol_version != SPF_SCAN_FIXED_DWELL_VERSION &&
 	    caps->rate_mask != SPF_SCAN_RATE_MASK_FIXED) ||
 	    caps->rx_mask != SPF_SCAN_RX1_RX2 || caps->formats != SPF_SCAN_FORMAT_CI16 ||
-	    caps->maximum_targets != (caps->protocol_version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_LOGICAL_TARGETS : SPF_SCAN_TARGETS) ||
+	    caps->maximum_targets != spf_scan_target_capacity(caps->protocol_version) ||
 	    caps->maximum_fastlock_profiles != SPF_SCAN_TARGETS ||
 	    (!spf_scan_is_continuous(caps->protocol_version) &&
 	     caps->protocol_version != SPF_SCAN_RANDOM_DWELL_VERSION &&
@@ -360,7 +362,7 @@ int spf_scan_setup_policy(const struct spf_scan_setup *setup,
 {
 	unsigned i;
 
-	if (!setup || !policy)
+	if (!setup || !policy || setup->target_count > spf_scan_target_capacity(setup->protocol_version))
 		return -EINVAL;
 	memset(policy, 0, sizeof(*policy));
 	policy->session = setup->session;
@@ -390,17 +392,18 @@ int spf_scan_setup_validate(const struct spf_scan_setup *setup)
 	uint32_t profiles = 0;
 	unsigned i, j;
 
-	if (!setup || (setup->protocol_version == SPF_SCAN_POSITION_VERSION &&
-	    (setup->target_count != 24 || setup->source_rate_hz != 10000000 ||
+	if (!setup || (spf_scan_uses_bank(setup->protocol_version) &&
+	    (setup->source_rate_hz != 10000000 ||
 	     setup->analog_bandwidth_hz != 8000000 || setup->rx_mask != SPF_SCAN_RX1_RX2 ||
-	     setup->transition_budget_ms < 20)) || !rate_valid(setup->source_rate_hz, setup->protocol_version) ||
+	     setup->transition_budget_ms < 20 ||
+	     (setup->protocol_version == SPF_SCAN_VARIABLE_VERSION && setup->transition_budget_ms != 20))) || !rate_valid(setup->source_rate_hz, setup->protocol_version) ||
 	    setup->analog_bandwidth_hz < 200000 ||
 	    setup->analog_bandwidth_hz > setup->source_rate_hz ||
 	    !setup->maximum_queue_bytes ||
 	    setup->maximum_queue_bytes > UINT64_C(200000000) ||
 	    !setup->maximum_queue_age_ms || setup->maximum_queue_age_ms > 10000 ||
 	    !setup->maximum_queue_visits || setup->maximum_queue_visits > 64 ||
-	    !setup->target_count || setup->target_count > (setup->protocol_version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_LOGICAL_TARGETS : SPF_SCAN_TARGETS) ||
+	    !setup->target_count || setup->target_count > spf_scan_target_capacity(setup->protocol_version) ||
 	    (setup->rx_mask != SPF_SCAN_RX1 &&
 	     setup->rx_mask != SPF_SCAN_RX1_RX2) ||
 	    ((setup->protocol_version == SPF_SCAN_RANDOM_DWELL_VERSION ||
@@ -414,17 +417,17 @@ int spf_scan_setup_validate(const struct spf_scan_setup *setup)
 		const struct spf_scan_target *target = &setup->targets[i];
 
 		if (target->profile >= SPF_SCAN_TARGETS ||
-		    (setup->protocol_version != SPF_SCAN_POSITION_VERSION && profiles & (1U << target->profile)) ||
+		    (!spf_scan_uses_bank(setup->protocol_version) && profiles & (1U << target->profile)) ||
 		    target->frequency_hz < UINT64_C(70000000) ||
 		    target->frequency_hz > UINT64_C(6000000000) ||
 		    !target->baseline_weight || target->baseline_weight > 1024 ||
 		    (spf_scan_is_continuous(setup->protocol_version) && target->baseline_weight != 1))
 			return -EINVAL;
-		if (setup->protocol_version == SPF_SCAN_POSITION_VERSION &&
+		if (spf_scan_uses_bank(setup->protocol_version) &&
 		    (target->channel != i || target->profile != i % SPF_SCAN_TARGETS ||
 		     crc32(target->profile_values, 16) != target->profile_crc32))
 			return -EINVAL;
-		if (setup->protocol_version != SPF_SCAN_POSITION_VERSION &&
+		if (!spf_scan_uses_bank(setup->protocol_version) &&
 		    !all_zero(target->profile_values, 16))
 			return -EINVAL;
 		profiles |= 1U << target->profile;
@@ -510,18 +513,32 @@ int spf_scan_caps_decode(struct spf_scan_caps *caps,
 	return 0;
 }
 
+static size_t setup_bytes(uint16_t version)
+{
+	if (version == SPF_SCAN_VARIABLE_VERSION)
+		return SPF_SCAN_VARIABLE_SETUP_BYTES;
+	return version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_SETUP_BYTES : SPF_SCAN_SETUP_BYTES;
+}
+
+size_t spf_scan_visit_bytes(uint16_t version)
+{
+	if (version == SPF_SCAN_VARIABLE_VERSION)
+		return SPF_SCAN_VARIABLE_VISIT_BYTES;
+	return version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_VISIT_BYTES : SPF_SCAN_VISIT_BYTES;
+}
+
 int spf_scan_setup_encode(void *wire, size_t bytes,
 			  const struct spf_scan_setup *setup)
 {
-	uint8_t p[SPF_SCAN_POSITION_SETUP_BYTES] = { 0 };
+	uint8_t p[SPF_SCAN_VARIABLE_SETUP_BYTES] = { 0 };
 	size_t size, count, stride;
 	unsigned i;
 
 	if (!wire || spf_scan_setup_validate(setup))
 		return -EINVAL;
-	size = setup->protocol_version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_SETUP_BYTES : SPF_SCAN_SETUP_BYTES;
-	count = setup->protocol_version == SPF_SCAN_POSITION_VERSION ? 24 : 8;
-	stride = setup->protocol_version == SPF_SCAN_POSITION_VERSION ? 40 : 24;
+	size = setup_bytes(setup->protocol_version);
+	count = spf_scan_target_capacity(setup->protocol_version);
+	stride = spf_scan_uses_bank(setup->protocol_version) ? 40 : 24;
 	if (bytes < size)
 		return -ENOSPC;
 	header(p, MAGIC_SETUP, (uint16_t)size, SPF_SCAN_SETUP_FLAGS);
@@ -558,8 +575,9 @@ int spf_scan_setup_decode(struct spf_scan_setup *setup,
 	const uint8_t *p = wire;
 	struct spf_scan_setup out = { 0 };
 	unsigned i;
-	size_t size = p && bytes >= 16 && p[4] == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_SETUP_BYTES : SPF_SCAN_SETUP_BYTES;
-	size_t count = size == SPF_SCAN_POSITION_SETUP_BYTES ? 24 : 8, stride = count == 24 ? 40 : 24;
+	uint16_t version = p && bytes >= 16 ? rate_version(p) : 0;
+	size_t size = setup_bytes(version), count = spf_scan_target_capacity(version);
+	size_t stride = spf_scan_uses_bank(version) ? 40 : 24;
 	int ret = check(p, bytes, size, MAGIC_SETUP,
 			SPF_SCAN_SETUP_FLAGS);
 
@@ -600,6 +618,7 @@ int spf_scan_setup_decode(struct spf_scan_setup *setup,
 static int visit_validate(const struct spf_scan_visit_record *visit)
 {
 	uint64_t samples;
+	unsigned count;
 
 	if (!visit || !visit->session || !visit->generation ||
 	    visit->transition_before > visit->transition_after ||
@@ -610,15 +629,23 @@ static int visit_validate(const struct spf_scan_visit_record *visit)
 	    !rate_valid(visit->source_rate_hz, visit->protocol_version) ||
 	    visit->analog_bandwidth_hz < 200000 ||
 	    visit->analog_bandwidth_hz > 56000000 ||
-	    visit->target >= (visit->protocol_version == SPF_SCAN_POSITION_VERSION ? 24U : SPF_SCAN_TARGETS) || visit->profile >= SPF_SCAN_TARGETS ||
+	    visit->target >= spf_scan_target_capacity(visit->protocol_version) || visit->profile >= SPF_SCAN_TARGETS ||
 	    visit->result > SPF_VISIT_CANCELLED ||
-	    visit->eligible_mask & ~(visit->protocol_version == SPF_SCAN_POSITION_VERSION ? UINT32_C(0xffffff) : UINT32_C(0xff)) ||
+	    visit->eligible_mask >> spf_scan_target_capacity(visit->protocol_version) ||
 	    !(visit->flags & SPF_SCAN_VISIT_FLAGS) ||
 	    visit->flags & ~SPF_SCAN_VISIT_FLAG_MASK)
 		return -EINVAL;
-	if (visit->protocol_version == SPF_SCAN_POSITION_VERSION &&
-	    (visit->target != visit->visit % 24 || visit->profile != visit->target % 8 ||
-	     visit->sweep != visit->visit / 24 || visit->rx_mask != SPF_SCAN_RX1_RX2 ||
+	if (visit->protocol_version == SPF_SCAN_VARIABLE_VERSION) {
+		if (!visit->target_count || visit->target_count > SPF_SCAN_LOGICAL_TARGETS ||
+		    visit->eligible_mask != (UINT64_C(1) << visit->target) ||
+		    visit->analog_bandwidth_hz != 8000000)
+			return -EINVAL;
+	}
+	count = visit->protocol_version == SPF_SCAN_VARIABLE_VERSION ?
+		visit->target_count : SPF_SCAN_POSITION_TARGETS;
+	if (spf_scan_uses_bank(visit->protocol_version) &&
+	    (visit->target != visit->visit % count || visit->profile != visit->target % 8 ||
+	     visit->sweep != visit->visit / count || visit->rx_mask != SPF_SCAN_RX1_RX2 ||
 	     !digest_present(visit->analysis_digest) ||
 	     (visit->result == SPF_VISIT_COMPLETE &&
 	      (!visit->slot_generation || !visit->verified_frequency_hz ||
@@ -633,7 +660,8 @@ static int visit_validate(const struct spf_scan_visit_record *visit)
 	       visit->valid_start - visit->selection_counter < 200000))))
 		return -EINVAL;
 	samples = visit->valid_end - visit->valid_start;
-	if (samples > UINT64_MAX / 8)
+	if (samples > UINT64_MAX / 8 ||
+	    (visit->protocol_version == SPF_SCAN_VARIABLE_VERSION && visit->iq_bytes != samples * 8))
 		return -EINVAL;
 	if ((!spf_scan_is_continuous(visit->protocol_version) &&
 	     (visit->result == SPF_VISIT_COMPLETE) != !!visit->iq_bytes) ||
@@ -658,8 +686,8 @@ static int visit_validate(const struct spf_scan_visit_record *visit)
 int spf_scan_visit_encode(void *wire, size_t bytes,
 			  const struct spf_scan_visit_record *visit)
 {
-	uint8_t p[SPF_SCAN_POSITION_VISIT_BYTES] = { 0 };
-	size_t size = visit && visit->protocol_version == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_VISIT_BYTES : SPF_SCAN_VISIT_BYTES;
+	uint8_t p[SPF_SCAN_VARIABLE_VISIT_BYTES] = { 0 };
+	size_t size = spf_scan_visit_bytes(visit ? visit->protocol_version : 0);
 
 	if (!wire || visit_validate(visit))
 		return -EINVAL;
@@ -675,16 +703,21 @@ int spf_scan_visit_encode(void *wire, size_t bytes,
 	put64(p + 96, visit->missing_samples_before);
 	put32(p + 104, visit->analog_bandwidth_hz); put32(p + 108, visit->source_rate_hz);
 	put32(p + 112, visit->target); put32(p + 116, visit->profile);
-	put32(p + 120, visit->result); put32(p + 124, visit->eligible_mask);
+	put32(p + 120, visit->result); put32(p + 124, (uint32_t)visit->eligible_mask);
 	put32(p + 128, visit->effective_weight); put32(p + 132, visit->profile_crc32);
 	put32(p + 136, visit->flags);
-	if (visit->protocol_version == SPF_SCAN_POSITION_VERSION) {
+	if (spf_scan_uses_bank(visit->protocol_version)) {
 		put64(p + 140, visit->load_after); put64(p + 148, visit->recall_before);
 		put64(p + 156, visit->sweep); put64(p + 164, visit->slot_generation);
 		put64(p + 172, visit->verified_frequency_hz);
 		put32(p + 180, visit->profile_identity_crc32); put32(p + 184, visit->rx_mask);
 		memcpy(p + 188, visit->analysis_digest, 32);
-		put32(p + 220, crc32(p, 220)); memcpy(wire, p, size);
+		if (visit->protocol_version == SPF_SCAN_VARIABLE_VERSION) {
+			put32(p + 220, (uint32_t)(visit->eligible_mask >> 32));
+			put32(p + 224, visit->target_count);
+		}
+		put32(p + size - 4, crc32(p, size - 4));
+		memcpy(wire, p, size);
 		return 0;
 	}
 	put64(p + 140, visit->gain_counter);
@@ -700,7 +733,7 @@ int spf_scan_visit_decode(struct spf_scan_visit_record *visit,
 {
 	const uint8_t *p = wire;
 	struct spf_scan_visit_record out = { 0 };
-	size_t size = p && bytes >= 16 && p[4] == SPF_SCAN_POSITION_VERSION ? SPF_SCAN_POSITION_VISIT_BYTES : SPF_SCAN_VISIT_BYTES;
+	size_t size = spf_scan_visit_bytes(p && bytes >= 16 ? rate_version(p) : 0);
 	int ret;
 
 	if (!visit)
@@ -722,7 +755,11 @@ int spf_scan_visit_decode(struct spf_scan_visit_record *visit,
 	out.result = get32(p + 120); out.eligible_mask = get32(p + 124);
 	out.effective_weight = get32(p + 128); out.profile_crc32 = get32(p + 132);
 	out.flags = get32(p + 136);
-	if (out.protocol_version == SPF_SCAN_POSITION_VERSION) {
+	if (spf_scan_uses_bank(out.protocol_version)) {
+		if (out.protocol_version == SPF_SCAN_VARIABLE_VERSION) {
+			out.eligible_mask |= (uint64_t)get32(p + 220) << 32;
+			out.target_count = get32(p + 224);
+		}
 		out.load_after = get64(p + 140); out.recall_before = get64(p + 148);
 		out.sweep = get64(p + 156); out.slot_generation = get64(p + 164);
 		out.verified_frequency_hz = get64(p + 172);
@@ -851,7 +888,7 @@ static int terminal_validate(const struct spf_scan_terminal *terminal)
 	uint64_t remaining;
 
 	if (!terminal || !terminal->session || !terminal->generation ||
-	    (terminal->protocol_version && terminal->protocol_version != SPF_SCAN_POSITION_VERSION) ||
+	    (terminal->protocol_version && !spf_scan_uses_bank(terminal->protocol_version)) ||
 	    terminal->restore_before > terminal->restore_after ||
 	    terminal->state < SPF_SCAN_TERMINAL_COMPLETED ||
 	    terminal->state > SPF_SCAN_TERMINAL_FAILED ||
@@ -884,7 +921,7 @@ int spf_scan_terminal_encode(void *wire, size_t bytes,
 	if (bytes < sizeof(p))
 		return -ENOSPC;
 	header(p, MAGIC_TERMINAL, sizeof(p), terminal->flags);
-	if (terminal->protocol_version == SPF_SCAN_POSITION_VERSION) rate_header(p, SPF_SCAN_POSITION_VERSION);
+	if (spf_scan_uses_bank(terminal->protocol_version)) rate_header(p, terminal->protocol_version);
 	put64(p + 16, terminal->session); put64(p + 24, terminal->generation);
 	put64(p + 32, terminal->final_counter); put64(p + 40, terminal->restore_before);
 	put64(p + 48, terminal->restore_after); put64(p + 56, terminal->planned);
@@ -913,7 +950,7 @@ int spf_scan_terminal_decode(struct spf_scan_terminal *terminal,
 		return ret;
 	if (get32(p + 120))
 		return -EBADMSG;
-	out.protocol_version = p[4] == SPF_SCAN_POSITION_VERSION ? p[4] : 0;
+	out.protocol_version = spf_scan_uses_bank(p[4]) ? p[4] : 0;
 	out.session = get64(p + 16); out.generation = get64(p + 24);
 	out.final_counter = get64(p + 32); out.restore_before = get64(p + 40);
 	out.restore_after = get64(p + 48); out.planned = get64(p + 56);
