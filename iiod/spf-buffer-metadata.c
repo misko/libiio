@@ -1538,14 +1538,29 @@ int iiod_buffer_metadata_scan_cancel(void *provider_context)
 	return 0;
 }
 
-int iiod_buffer_metadata_scan_capabilities(void *wire, size_t bytes, uint16_t version)
+int iiod_buffer_metadata_scan_capabilities(const struct iio_context *ctx,
+	void *wire, size_t bytes, uint16_t version)
 {
 	struct spf_scan_caps caps;
 	struct spf_scan_radio radio;
-	bool rx1 = version == SPF_SCAN_TARGET_DWELL_RX1_CAPS;
+	const struct iio_device *adc = iio_context_find_device(ctx, "cf-ad9361-lpc");
+	static const char *const names[] = { "voltage0", "voltage1", "voltage2", "voltage3" };
+	uint32_t adc_scan_mask = 0;
+	unsigned int i;
 	int fd, ret;
 
-	if (rx1)
+	if (!adc)
+		return -ENODEV;
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+		const struct iio_channel *ch = iio_device_find_channel(adc, names[i], false);
+		if (ch && iio_channel_is_scan_element(ch) && iio_channel_get_index(ch) == (long)i)
+			adc_scan_mask |= 1U << i;
+	}
+	spf_scan_caps_default(&caps);
+	ret = spf_scan_capability_rx_mask(version, adc_scan_mask, &caps.rx_mask);
+	if (ret)
+		return ret;
+	if (version == SPF_SCAN_TARGET_DWELL_RX1_CAPS)
 		version = SPF_SCAN_TARGET_DWELL_VERSION;
 	fd = open("/dev/tandem-agc-events", O_RDWR | O_CLOEXEC);
 	if (fd < 0)
@@ -1556,9 +1571,6 @@ int iiod_buffer_metadata_scan_capabilities(void *wire, size_t bytes, uint16_t ve
 	close(fd);
 	if (ret)
 		return ret;
-	spf_scan_caps_default(&caps);
-	if (rx1)
-		caps.rx_mask = SPF_SCAN_RX1;
 	if (spf_scan_uses_bank(version)) {
 		caps.protocol_version = version;
 		caps.rate_mask = SPF_SCAN_RATE_10M;

@@ -3909,7 +3909,7 @@ ssize_t read_adaptive_scan_capabilities(struct parser_pdata *pdata,
 	if (capacity < sizeof(wire))
 		ret = -ENOSPC;
 	else
-		ret = iiod_buffer_metadata_scan_capabilities(wire, sizeof(wire), version);
+		ret = iiod_buffer_metadata_scan_capabilities(pdata->ctx, wire, sizeof(wire), version);
 	if (ret) {
 		print_value(pdata, ret);
 		return ret;

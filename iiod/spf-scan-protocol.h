@@ -170,6 +170,8 @@ struct spf_scan_terminal {
 
 size_t spf_scan_visit_bytes(uint16_t version);
 void spf_scan_caps_default(struct spf_scan_caps *caps);
+int spf_scan_capability_rx_mask(uint16_t query, uint32_t adc_scan_mask,
+				uint32_t *rx_mask);
 int spf_scan_setup_validate(const struct spf_scan_setup *setup);
 int spf_scan_setup_policy(const struct spf_scan_setup *setup,
 			  struct spf_scan_policy_config *policy);

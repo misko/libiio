@@ -211,8 +211,10 @@ int iiod_buffer_metadata_scan_control(void *context,
 	return -EOPNOTSUPP;
 }
 
-int iiod_buffer_metadata_scan_capabilities(void *wire, size_t bytes, uint16_t version)
+int iiod_buffer_metadata_scan_capabilities(const struct iio_context *ctx,
+	void *wire, size_t bytes, uint16_t version)
 {
+	(void)ctx;
 	(void)wire;
 	(void)bytes;
 	(void)version;

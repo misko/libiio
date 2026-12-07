@@ -12,6 +12,7 @@
 struct iio_buffer;
 struct iio_buffer_block;
 struct iio_device;
+struct iio_context;
 
 struct iiod_buffer_burst_plan {
 	uint64_t requested_iq_bytes;
@@ -113,7 +114,8 @@ int iiod_buffer_metadata_scan_cancel(void *provider_context);
 int iiod_buffer_metadata_scan_fail(void *provider_context, int error);
 int iiod_buffer_metadata_scan_diagnostics(void *provider_context,
 	uint64_t session, uint64_t generation, char *output, size_t capacity);
-int iiod_buffer_metadata_scan_capabilities(void *wire, size_t bytes, uint16_t version);
+int iiod_buffer_metadata_scan_capabilities(const struct iio_context *ctx,
+	void *wire, size_t bytes, uint16_t version);
 int iiod_buffer_metadata_scan_time(void *provider_context,
 		const struct spf_scan_time_query *query, struct spf_scan_time *result);
 int iiod_buffer_metadata_scan_control(void *, const struct spf_scan_control *,

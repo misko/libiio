@@ -159,6 +159,37 @@ static struct spf_scan_session_runtime runtime(void)
 		.release_block=release_block};
 }
 
+static void topology_capabilities(void)
+{
+	const uint16_t either[] = {0, 1, 2, 5, 0x105};
+	const uint16_t dual[] = {3, 4, 6, 7, 8};
+	uint32_t rx_mask = 0;
+	for (unsigned i = 0; i < sizeof(either)/sizeof(either[0]); ++i) {
+		assert(!spf_scan_capability_rx_mask(either[i], 3, &rx_mask) && rx_mask == SPF_SCAN_RX1);
+		assert(!spf_scan_capability_rx_mask(either[i], 15, &rx_mask) && rx_mask == SPF_SCAN_RX1_RX2);
+	}
+	for (unsigned i = 0; i < sizeof(dual)/sizeof(dual[0]); ++i) {
+		assert(spf_scan_capability_rx_mask(dual[i], 3, &rx_mask) == -EOPNOTSUPP);
+		assert(!spf_scan_capability_rx_mask(dual[i], 15, &rx_mask) && rx_mask == SPF_SCAN_RX1_RX2);
+	}
+	assert(!spf_scan_capability_rx_mask(SPF_SCAN_TARGET_DWELL_RX1_CAPS, 3, &rx_mask) && rx_mask == SPF_SCAN_RX1);
+	assert(!spf_scan_capability_rx_mask(SPF_SCAN_TARGET_DWELL_RX1_CAPS, 15, &rx_mask) && rx_mask == SPF_SCAN_RX1);
+	assert(spf_scan_capability_rx_mask(SPF_SCAN_TARGET_DWELL_RX1_CAPS, 7, &rx_mask) == -EOPNOTSUPP);
+	struct spf_scan_caps caps;
+	uint8_t wire[SPF_SCAN_CAPS_BYTES];
+	spf_scan_caps_default(&caps);
+	caps.rx_mask = SPF_SCAN_RX1;
+	assert(!spf_scan_caps_encode(wire,sizeof(wire),&caps));
+	assert(!spf_scan_caps_decode(&caps,wire,sizeof(wire)) && caps.rx_mask == SPF_SCAN_RX1);
+	caps.protocol_version = 5;
+	caps.rate_mask = SPF_SCAN_RATE_MASK_CONTINUOUS;
+	caps.minimum_dwell_ms = caps.maximum_dwell_ms = 20;
+	caps.maximum_duration_ms = 0;
+	assert(!spf_scan_caps_encode(wire,sizeof(wire),&caps));
+	assert(!spf_scan_caps_decode(&caps,wire,sizeof(wire)) && caps.rx_mask == SPF_SCAN_RX1);
+	fixture("caps5rx1",wire,sizeof(wire));
+}
+
 static void protocol(void)
 {
 	struct spf_scan_setup s=setup(), decoded;
@@ -552,7 +583,7 @@ static void target_dwells(unsigned count, bool all_long, uint32_t rx_mask)
 int main(int argc, char **argv)
 {
 	if (argc==2) fixture_directory=argv[1];
-	protocol(); wrap_and_delayed_readers();
+	topology_capabilities(); protocol(); wrap_and_delayed_readers();
 	for (unsigned version = 6; version <= 8; version++) {
 		failures_and_cleanup(version);
 		cancellation_and_pressure(version, SPF_SCAN_RX1_RX2);

@@ -811,7 +811,7 @@ static int start_iiod(const char *uri, const char *ffs_mountpoint,
 		iio_context_destroy(ctx);
 		return EXIT_FAILURE;
 	}
-	if (!iiod_buffer_metadata_scan_capabilities(scan_caps,
+	if (!iiod_buffer_metadata_scan_capabilities(ctx, scan_caps,
 						    sizeof(scan_caps), false)) {
 		ret = iio_context_add_attr(ctx, "iio,adaptive-scan", "1");
 		if (ret >= 0)

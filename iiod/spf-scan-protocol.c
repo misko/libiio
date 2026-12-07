@@ -306,6 +306,32 @@ static bool bank_rx_mask_valid(uint16_t version, uint32_t mask)
 		(version == SPF_SCAN_TARGET_DWELL_VERSION && mask == SPF_SCAN_RX1);
 }
 
+static bool dual_rx_query(uint16_t query)
+{
+	return query == SPF_SCAN_RANDOM_DWELL_VERSION ||
+		query == SPF_SCAN_FIXED_DWELL_VERSION || spf_scan_uses_bank(query);
+}
+
+/* Available scan elements come from the ADC device, independently of which
+ * channels the caller last enabled. The legacy position queries require both
+ * receivers; v8 RX1 has an explicit opt-in command. */
+int spf_scan_capability_rx_mask(uint16_t query, uint32_t adc_scan_mask,
+				uint32_t *rx_mask)
+{
+	if (!rx_mask)
+		return -EINVAL;
+	if (adc_scan_mask != 0x03 && adc_scan_mask != 0x0f)
+		return -EOPNOTSUPP;
+	if (query == SPF_SCAN_TARGET_DWELL_RX1_CAPS) {
+		*rx_mask = SPF_SCAN_RX1;
+		return 0;
+	}
+	if (adc_scan_mask == 0x03 && dual_rx_query(query))
+		return -EOPNOTSUPP;
+	*rx_mask = adc_scan_mask == 0x03 ? SPF_SCAN_RX1 : SPF_SCAN_RX1_RX2;
+	return 0;
+}
+
 static int caps_validate(const struct spf_scan_caps *caps)
 {
 	if (!caps)
@@ -345,7 +371,10 @@ static int caps_validate(const struct spf_scan_caps *caps)
 	    caps->protocol_version != SPF_SCAN_RANDOM_DWELL_VERSION &&
 	    caps->protocol_version != SPF_SCAN_FIXED_DWELL_VERSION &&
 	    caps->rate_mask != SPF_SCAN_RATE_MASK_FIXED) ||
-	    !bank_rx_mask_valid(caps->protocol_version, caps->rx_mask) || caps->formats != SPF_SCAN_FORMAT_CI16 ||
+	    (caps->rx_mask != SPF_SCAN_RX1_RX2 &&
+	     (caps->rx_mask != SPF_SCAN_RX1 ||
+	      (dual_rx_query(caps->protocol_version) &&
+	       caps->protocol_version != SPF_SCAN_TARGET_DWELL_VERSION))) || caps->formats != SPF_SCAN_FORMAT_CI16 ||
 	    caps->maximum_targets != spf_scan_target_capacity(caps->protocol_version) ||
 	    caps->maximum_fastlock_profiles != SPF_SCAN_TARGETS ||
 	    (!spf_scan_is_continuous(caps->protocol_version) &&
