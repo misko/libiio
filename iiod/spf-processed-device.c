@@ -278,7 +278,7 @@ static int start(void *opaque, const struct spf_processed_plan *p, struct spf_pr
 	for (unsigned i=0; i<SPF_PROC_READERS; i++) {
 		if (!(caps->readers & (1U<<i))) continue;
 		caps->metrics[i] = SPF_PROC_CFO | SPF_PROC_LOCK | SPF_PROC_QUALITY;
-		if (d->extended && i==SPF_PROC_EDGE-SPF_PROC_XYZ)
+		if (d->extended)
 			caps->metrics[i] |= SPF_PROC_PERIOD | SPF_PROC_MISSES | SPF_PROC_SLIP;
 	}
 	memcpy(caps->plan_sha256,p->digest,sizeof(caps->plan_sha256));
