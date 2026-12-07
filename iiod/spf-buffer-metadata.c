@@ -1542,8 +1542,11 @@ int iiod_buffer_metadata_scan_capabilities(void *wire, size_t bytes, uint16_t ve
 {
 	struct spf_scan_caps caps;
 	struct spf_scan_radio radio;
+	bool rx1 = version == SPF_SCAN_TARGET_DWELL_RX1_CAPS;
 	int fd, ret;
 
+	if (rx1)
+		version = SPF_SCAN_TARGET_DWELL_VERSION;
 	fd = open("/dev/tandem-agc-events", O_RDWR | O_CLOEXEC);
 	if (fd < 0)
 		return -errno;
@@ -1554,6 +1557,8 @@ int iiod_buffer_metadata_scan_capabilities(void *wire, size_t bytes, uint16_t ve
 	if (ret)
 		return ret;
 	spf_scan_caps_default(&caps);
+	if (rx1)
+		caps.rx_mask = SPF_SCAN_RX1;
 	if (spf_scan_uses_bank(version)) {
 		caps.protocol_version = version;
 		caps.rate_mask = SPF_SCAN_RATE_10M;

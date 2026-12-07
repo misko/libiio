@@ -15,6 +15,7 @@ static uint32_t mappings[8];
 static struct adi_rx_counter_bank_profile bank_profiles[48];
 static unsigned bank_count;
 static unsigned fault, acquired, released, calls;
+static uint32_t acquired_scan_mask;
 static uint8_t iq[600000 * 8];
 static const char *fixture_directory;
 
@@ -61,7 +62,11 @@ static int mock_ioctl(int fd, unsigned long request, void *argument)
 			.maximum_targets=variable ? 48 : 24,.maximum_profiles=8,.profile_bytes=16,.source_counter_bits=32};
 		return 0;
 	}
-	if (request == ADI_RX_COUNTER_IOC_ACQUIRE) { acquired++; return 0; }
+	if (request == ADI_RX_COUNTER_IOC_ACQUIRE) {
+		acquired_scan_mask = ((struct adi_rx_counter_request *)argument)->scan_mask;
+		acquired++;
+		return 0;
+	}
 	if (request == ADI_RX_COUNTER_IOC_CONFIGURE_BANK || request == ADI_RX_COUNTER_IOC_CONFIGURE_BANK_V2) {
 		if (request == ADI_RX_COUNTER_IOC_CONFIGURE_BANK) {
 			const struct adi_rx_counter_bank_config *bank = argument;
@@ -285,7 +290,7 @@ static void failures_and_cleanup(unsigned version)
 	fault=0;
 }
 
-static void cancellation_and_pressure(unsigned version)
+static void cancellation_and_pressure(unsigned version, uint32_t rx_mask)
 {
 	for (unsigned mode=0;mode<3;mode++) {
 		struct spf_scan_setup s=ordered_setup(version, version >= 7 ? 48 : 24);
@@ -296,6 +301,8 @@ static void cancellation_and_pressure(unsigned version)
 		struct spf_scan_session_output out;
 		struct spf_scan_terminal terminal;
 		uint8_t wire[SPF_SCAN_TARGET_DWELL_VISIT_BYTES];
+		s.rx_mask = rx_mask;
+		r.bytes_per_sample = rx_mask == SPF_SCAN_RX1 ? 4 : 8;
 		now=UINT64_C(0x1ffff0000); fault=0;
 		if (version == 8 && mode != 2) {
 			s.targets[0].dwell_ms = s.dwell_ms = 100;
@@ -324,7 +331,8 @@ static void cancellation_and_pressure(unsigned version)
 		assert(!spf_scan_session_take_output(session,&out));
 		assert(out.record.visit==0);
 		if (version == 8) assert(out.record.dwell_ms == s.targets[0].dwell_ms);
-		assert(out.record.iq_bytes==(mode==0 ? 0U : mode==1 ? 792000U : 1600000U));
+		assert(out.record.rx_mask == rx_mask);
+		assert(out.record.iq_bytes == (mode == 0 ? 0U : mode == 1 ? 99000U : 200000U) * r.bytes_per_sample);
 		assert(!spf_scan_visit_encode(wire,sizeof(wire),&out.record));
 		assert(!spf_scan_session_complete_output(session,0));
 		if (mode==2) {
@@ -422,7 +430,7 @@ static void variable_round_robin(unsigned count)
 
 /* Sample-exact windows across non-aligned 200k DMA refills, including wrap,
  * back-to-back unequal dwells and equal IFs at distinct plan indices. */
-static void target_dwells(unsigned count, bool all_long)
+static void target_dwells(unsigned count, bool all_long, uint32_t rx_mask)
 {
 	struct spf_scan_setup setup = ordered_setup(8, count), decoded;
 	struct spf_scan_session_runtime r = runtime();
@@ -440,7 +448,10 @@ static void target_dwells(unsigned count, bool all_long)
 	uintptr_t token = 1;
 	uint64_t iq_bytes = 0;
 
+	setup.rx_mask = rx_mask;
+	r.bytes_per_sample = rx_mask == SPF_SCAN_RX1 ? 4 : 8;
 	spf_scan_caps_default(&caps);
+	caps.rx_mask = rx_mask;
 	caps.protocol_version = 8;
 	caps.rate_mask = SPF_SCAN_RATE_10M;
 	caps.maximum_targets = 48;
@@ -449,7 +460,8 @@ static void target_dwells(unsigned count, bool all_long)
 	caps.maximum_duration_ms = 0;
 	assert(!spf_scan_caps_encode(wire,sizeof(wire),&caps));
 	assert(!spf_scan_caps_decode(&caps,wire,SPF_SCAN_CAPS_BYTES));
-	fixture("caps8",wire,SPF_SCAN_CAPS_BYTES);
+	assert(caps.rx_mask == rx_mask);
+	fixture(rx_mask == SPF_SCAN_RX1 ? "caps8rx1" : "caps8",wire,SPF_SCAN_CAPS_BYTES);
 	for (unsigned i = 0; i < count; ++i) {
 		unsigned dwell = all_long || (i & 1) ? 100 : 20;
 		if (!all_long && i == 2) dwell = 37;
@@ -466,7 +478,7 @@ static void target_dwells(unsigned count, bool all_long)
 	assert(!spf_scan_setup_encode(setup_wire,sizeof(setup_wire),&setup));
 	assert(!spf_scan_setup_decode(&decoded,setup_wire,sizeof(setup_wire)));
 	assert(decoded.dwell_ms == setup.dwell_ms && decoded.targets[count-1].dwell_ms == setup.targets[count-1].dwell_ms);
-	if (count == 48 && !all_long) fixture("setup8",setup_wire,sizeof(setup_wire));
+	if (count == 48 && !all_long) fixture(rx_mask == SPF_SCAN_RX1 ? "setup8rx1" : "setup8",setup_wire,sizeof(setup_wire));
 	setup.targets[0].dwell_ms = 101;
 	assert(spf_scan_setup_validate(&setup));
 	setup.targets[0].dwell_ms = 19;
@@ -485,11 +497,16 @@ static void target_dwells(unsigned count, bool all_long)
 		r.block_count = r.headroom_blocks + 5;
 		assert(spf_scan_session_create(&session,&setup,&r,&radio,now) == -ENOSPC);
 		r.block_count = 16;
-		setup.maximum_queue_bytes = 7999999;
+		setup.maximum_queue_bytes = 1000000U * r.bytes_per_sample - 1;
 		assert(spf_scan_session_create(&session,&setup,&r,&radio,now) == -ENOSPC);
 		setup.maximum_queue_bytes = 200000000;
 	}
+	struct spf_scan_session_runtime mismatched = r;
+	mismatched.bytes_per_sample = r.bytes_per_sample == 4 ? 8 : 4;
+	assert(spf_scan_session_create(&session,&setup,&mismatched,&radio,now) == -EINVAL);
 	assert(!spf_scan_session_create(&session,&setup,&r,&radio,now));
+	assert(acquired_scan_mask == (rx_mask == SPF_SCAN_RX1 ?
+		ADI_RX_COUNTER_SCAN_MASK_RX1 : ADI_RX_COUNTER_SCAN_MASK_RX1_RX2));
 	assert(!spf_scan_session_schedule(session,now,now,&choice));
 	for (unsigned v = 0; v < count * 2; ++v) {
 		const unsigned target = v % count, ms = setup.targets[target].dwell_ms;
@@ -510,13 +527,16 @@ static void target_dwells(unsigned count, bool all_long)
 		assert(visit.target == target && visit.result == SPF_VISIT_COMPLETE && visit.dwell_ms == ms);
 		assert(visit.valid_end == boundary && visit.valid_end - visit.valid_start == 10000U * ms);
 		assert(visit.valid_start - visit.transition_after >= 200000 && !visit.missing_samples_before);
-		assert(visit.iq_bytes == 80000U * ms);
+		assert(visit.rx_mask == rx_mask && visit.iq_bytes == 10000U * r.bytes_per_sample * ms);
+		visit.rx_mask ^= 2;
+		assert(spf_scan_visit_encode(wire,sizeof(wire),&visit));
+		visit.rx_mask = rx_mask;
 		if (ms == 100) assert(output.slice_count == 6);
 		for (unsigned i = 0; i < output.slice_count; i++)
 			bytes += output.slices[i].bytes;
 		assert(bytes == visit.iq_bytes);
 		iq_bytes += bytes;
-		if (!all_long && count == 48 && v == 47) fixture("visit8",wire,sizeof(wire));
+		if (!all_long && count == 48 && v == 47) fixture(rx_mask == SPF_SCAN_RX1 ? "visit8rx1" : "visit8",wire,sizeof(wire));
 		visit.dwell_ms += (ms == 100 ? -1 : 1);
 		assert(spf_scan_visit_encode(wire,sizeof(wire),&visit));
 		assert(!spf_scan_session_complete_output(session,v));
@@ -525,7 +545,7 @@ static void target_dwells(unsigned count, bool all_long)
 	assert(!spf_scan_session_terminal(session,&terminal));
 	assert(terminal.protocol_version == 8 && terminal.delivered == count * 2 && terminal.iq_bytes == iq_bytes);
 	assert(!spf_scan_terminal_encode(wire,sizeof(wire),&terminal));
-	if (!all_long && count == 48) fixture("terminal8",wire,SPF_SCAN_TERMINAL_BYTES);
+	if (!all_long && count == 48) fixture(rx_mask == SPF_SCAN_RX1 ? "terminal8rx1" : "terminal8",wire,SPF_SCAN_TERMINAL_BYTES);
 	assert(!spf_scan_session_destroy(session));
 }
 
@@ -535,14 +555,22 @@ int main(int argc, char **argv)
 	protocol(); wrap_and_delayed_readers();
 	for (unsigned version = 6; version <= 8; version++) {
 		failures_and_cleanup(version);
-		cancellation_and_pressure(version);
+		cancellation_and_pressure(version, SPF_SCAN_RX1_RX2);
 	}
+	cancellation_and_pressure(8, SPF_SCAN_RX1);
 	for (unsigned count = 1; count <= 48; count++)
 		variable_round_robin(count);
-	for (unsigned count = 1; count <= 48; count++) target_dwells(count, false);
-	target_dwells(48, true);
-	puts("PASS: v8 target dwell 20..100ms, split refills, repeated IFs, 1..48 rows, all-100 and alternating");
+	for (unsigned count = 1; count <= 48; count++) {
+		target_dwells(count, false, SPF_SCAN_RX1_RX2);
+		target_dwells(count, false, SPF_SCAN_RX1);
+	}
+	target_dwells(48, true, SPF_SCAN_RX1_RX2);
+	target_dwells(48, true, SPF_SCAN_RX1);
+	puts("PASS: v8 target dwell 20..100ms, RX1 and dual-RX, split refills, repeated IFs, 1..48 rows, all-100 and alternating");
 	struct spf_scan_setup invalid = ordered_setup(7, 1);
+	invalid.rx_mask = SPF_SCAN_RX1;
+	assert(spf_scan_setup_validate(&invalid) == -EINVAL);
+	invalid.rx_mask = SPF_SCAN_RX1_RX2;
 	invalid.target_count = 0;
 	assert(spf_scan_setup_validate(&invalid));
 	invalid.target_count = 49;

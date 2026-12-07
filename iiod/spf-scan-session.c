@@ -161,7 +161,8 @@ int spf_scan_session_create(struct spf_scan_session **out,
 
 	if (!out || !setup || !runtime || !radio || !runtime->release_block ||
 	    (runtime->bytes_per_sample != 4 && runtime->bytes_per_sample != 8) ||
-	    (spf_scan_uses_variable_bank(setup->protocol_version) && runtime->bytes_per_sample != 8))
+	    (spf_scan_uses_variable_bank(setup->protocol_version) &&
+	     runtime->bytes_per_sample != (setup->rx_mask == SPF_SCAN_RX1 ? 4U : 8U)))
 		return -EINVAL;
 	ret = spf_scan_setup_validate(setup);
 	if (ret)

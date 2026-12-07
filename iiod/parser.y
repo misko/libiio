@@ -9,6 +9,7 @@
 
 #include "ops.h"
 #include "parser.h"
+#include "spf-scan-protocol.h"
 
 #include <errno.h>
 #include <string.h>
@@ -83,6 +84,7 @@ ssize_t yy_input(yyscan_t scanner, char *buf, size_t max_size);
 %token SCANSTATUS7
 %token SCANSTOP7
 %token SCANCAPS8
+%token SCANCAPS8RX1
 %token SCANSTATUS8
 %token SCANSTOP8
 %token SCANCAPS6
@@ -496,6 +498,13 @@ Line:
 		char *capacity = $3;
 		struct parser_pdata *pdata = yyget_extra(scanner);
 		ssize_t ret = read_adaptive_scan_capabilities(pdata, strtoul(capacity, NULL, 10), 8);
+		free(capacity);
+		if (ret < 0) YYABORT; else YYACCEPT;
+	}
+	| SCANCAPS8RX1 SPACE WORD END {
+		char *capacity = $3;
+		struct parser_pdata *pdata = yyget_extra(scanner);
+		ssize_t ret = read_adaptive_scan_capabilities(pdata, strtoul(capacity, NULL, 10), SPF_SCAN_TARGET_DWELL_RX1_CAPS);
 		free(capacity);
 		if (ret < 0) YYABORT; else YYACCEPT;
 	}

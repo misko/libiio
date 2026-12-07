@@ -300,6 +300,12 @@ void spf_scan_caps_default(struct spf_scan_caps *caps)
 	};
 }
 
+static bool bank_rx_mask_valid(uint16_t version, uint32_t mask)
+{
+	return mask == SPF_SCAN_RX1_RX2 ||
+		(version == SPF_SCAN_TARGET_DWELL_VERSION && mask == SPF_SCAN_RX1);
+}
+
 static int caps_validate(const struct spf_scan_caps *caps)
 {
 	if (!caps)
@@ -339,7 +345,7 @@ static int caps_validate(const struct spf_scan_caps *caps)
 	    caps->protocol_version != SPF_SCAN_RANDOM_DWELL_VERSION &&
 	    caps->protocol_version != SPF_SCAN_FIXED_DWELL_VERSION &&
 	    caps->rate_mask != SPF_SCAN_RATE_MASK_FIXED) ||
-	    caps->rx_mask != SPF_SCAN_RX1_RX2 || caps->formats != SPF_SCAN_FORMAT_CI16 ||
+	    !bank_rx_mask_valid(caps->protocol_version, caps->rx_mask) || caps->formats != SPF_SCAN_FORMAT_CI16 ||
 	    caps->maximum_targets != spf_scan_target_capacity(caps->protocol_version) ||
 	    caps->maximum_fastlock_profiles != SPF_SCAN_TARGETS ||
 	    (!spf_scan_is_continuous(caps->protocol_version) &&
@@ -397,7 +403,8 @@ int spf_scan_setup_validate(const struct spf_scan_setup *setup)
 
 	if (!setup || (spf_scan_uses_bank(setup->protocol_version) &&
 	    (setup->source_rate_hz != 10000000 ||
-	     setup->analog_bandwidth_hz != 8000000 || setup->rx_mask != SPF_SCAN_RX1_RX2 ||
+	     setup->analog_bandwidth_hz != 8000000 ||
+	     !bank_rx_mask_valid(setup->protocol_version, setup->rx_mask) ||
 	     setup->transition_budget_ms < 20 ||
 	     (spf_scan_uses_variable_bank(setup->protocol_version) && setup->transition_budget_ms != 20))) || !rate_valid(setup->source_rate_hz, setup->protocol_version) ||
 	    setup->analog_bandwidth_hz < 200000 ||
@@ -665,7 +672,7 @@ static int visit_validate(const struct spf_scan_visit_record *visit)
 		visit->target_count : SPF_SCAN_POSITION_TARGETS;
 	if (spf_scan_uses_bank(visit->protocol_version) &&
 	    (visit->target != visit->visit % count || visit->profile != visit->target % 8 ||
-	     visit->sweep != visit->visit / count || visit->rx_mask != SPF_SCAN_RX1_RX2 ||
+	     visit->sweep != visit->visit / count || !bank_rx_mask_valid(visit->protocol_version, visit->rx_mask) ||
 	     !digest_present(visit->analysis_digest) ||
 	     (visit->result == SPF_VISIT_COMPLETE &&
 	      (!visit->slot_generation || !visit->verified_frequency_hz ||
@@ -688,7 +695,8 @@ static int visit_validate(const struct spf_scan_visit_record *visit)
 	requested = spf_scan_ticks(visit->source_rate_hz, visit->dwell_ms ? visit->dwell_ms : 20);
 	samples = visit->valid_end - visit->valid_start;
 	if (samples > UINT64_MAX / 8 ||
-	    (spf_scan_uses_variable_bank(visit->protocol_version) && visit->iq_bytes != samples * 8))
+	    (spf_scan_uses_variable_bank(visit->protocol_version) &&
+	     visit->iq_bytes != samples * (visit->rx_mask == SPF_SCAN_RX1 ? 4U : 8U)))
 		return -EINVAL;
 	if ((!spf_scan_is_continuous(visit->protocol_version) &&
 	     (visit->result == SPF_VISIT_COMPLETE) != !!visit->iq_bytes) ||
