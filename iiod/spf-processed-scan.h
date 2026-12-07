@@ -8,6 +8,7 @@
 #define SPF_PROC_MAX_VISITS 256U
 #define SPF_PROC_SPOOL_BYTES 4194304U
 #define SPF_PROC_DISCOVERY_BYTES 32U
+#define SPF_PROC_GEOMETRY_BYTES 40U
 #define SPF_PROC_PLAN_HEADER_BYTES 72U
 #define SPF_PROC_TARGET_BYTES 44U
 #define SPF_PROC_MAX_REQUEST (SPF_PROC_PLAN_HEADER_BYTES + SPF_PROC_TARGETS * SPF_PROC_TARGET_BYTES + 4)
@@ -40,6 +41,8 @@ struct spf_processed_backend {
 		       struct spf_processed_batch *);
 	int (*restore)(void *, struct spf_processed_terminal *);
 };
+int spf_processed_geometry(void *wire, uint32_t recorder, uint32_t format, bool engineering,
+			   uint32_t readers, uint32_t channels);
 int spf_processed_discover(void *wire, size_t n, uint32_t readers);
 int spf_processed_plan_decode(struct spf_processed_plan *plan, const void *wire, size_t n);
 int spf_processed_check(struct spf_processed_backend *, const struct spf_processed_plan *);

@@ -3901,6 +3901,22 @@ static void scan_control_entry_put(struct DevEntry *entry)
 	pthread_mutex_unlock(&entry->scan_control_lock);
 }
 
+ssize_t processed_scan_geometry(struct parser_pdata *pdata)
+{
+#ifdef IIOD_PROCESSED_SCAN_BIT1
+	uint8_t wire[SPF_PROC_GEOMETRY_BYTES];
+	int rc=spf_processed_device_geometry(pdata->ctx,wire);
+	if (!rc) {
+		print_value(pdata,sizeof(wire));
+		return write_all(pdata,wire,sizeof(wire));
+	}
+#else
+	int rc=-EOPNOTSUPP;
+#endif
+	print_value(pdata,rc);
+	return rc;
+}
+
 int processed_scan_reservation(struct parser_pdata *pdata, enum spf_processed_lease_command command,
 			       const char *session, const char *generation, const char *secret)
 {

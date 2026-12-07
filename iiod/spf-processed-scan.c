@@ -5,6 +5,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+int spf_processed_geometry(void *wire, uint32_t recorder, uint32_t format, bool engineering,
+			   uint32_t readers, uint32_t channels)
+{
+	uint8_t *p=wire;
+	if (!p || (readers & ~15U) || !channels || channels>255) return -EINVAL;
+	memcpy(p,"P60G",4); put16(p+4,1); put16(p+6,SPF_PROC_GEOMETRY_BYTES);
+	put32(p+8,recorder); put32(p+12,format); put32(p+16,engineering);
+	for (unsigned i=0;i<SPF_PROC_READERS;i++) put32(p+20+i*4,(readers & (1U<<i)) ? channels : 0);
+	put32(p+36,crc32(p,36));
+	return 0;
+}
+
 int spf_processed_discover(void *wire, size_t n, uint32_t readers)
 {
 	uint8_t *p = wire;

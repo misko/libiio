@@ -124,6 +124,7 @@ ssize_t read_buffer_metadata_status(struct parser_pdata *pdata,
 		struct iio_device *dev, size_t status_capacity);
 ssize_t read_adaptive_scan(struct parser_pdata *pdata,
 		struct iio_device *dev);
+ssize_t processed_scan_geometry(struct parser_pdata *);
 int processed_scan_reservation(struct parser_pdata *, enum spf_processed_lease_command,
 			       const char *session, const char *generation, const char *secret);
 ssize_t processed_scan_command(struct parser_pdata *pdata, bool check_only, const char *length);

@@ -126,7 +126,9 @@ static int probe(struct device *d, const struct iio_context *ctx)
 static int admit(void *opaque, const struct spf_processed_target *t)
 {
 	struct device *d=opaque;
-	if (t->channel!=2 || (t->readers & ~d->readers)) return -EOPNOTSUPP;
+	uint32_t channel_mask=d->extended ? IIOD_SCN1_CHANNEL_MASK : 2;
+	if (!t->channel || t->channel>8 || !(channel_mask & (1U<<(t->channel-1))) ||
+	    (t->readers & ~d->readers)) return -EOPNOTSUPP;
 	uint64_t center;
 	switch (t->readers) {
 	case SPF_PROC_READER(SPF_PROC_XYZ):
@@ -143,6 +145,7 @@ static int admit(void *opaque, const struct spf_processed_target *t)
 	default:
 		return -EOPNOTSUPP;
 	}
+	center=center-UINT64_C(250000000)+(t->channel-1)*UINT64_C(250000000);
 	return t->profile.frequency_hz>=center-2 && t->profile.frequency_hz<=center+2 ?
 		0 : -EOPNOTSUPP;
 }
@@ -361,6 +364,16 @@ int spf_processed_device_lock(const struct iio_context *ctx)
 	disconnect(&d);
 	if (rc) { close(fd); return rc; }
 	return fd;
+}
+int spf_processed_device_geometry(const struct iio_context *ctx, uint8_t *wire)
+{
+	struct device d;
+	int rc=probe(&d,ctx);
+	if (!rc) rc=spf_processed_geometry(wire,d.extended ? SCN1_MAGIC : BIT1_MAGIC,
+		read_reg(&d,0x30),IIOD_PROCESSED_SCAN_ENGINEERING,d.readers,
+		d.extended ? IIOD_SCN1_CHANNEL_MASK : 2);
+	disconnect(&d);
+	return rc;
 }
 int spf_processed_device_caps(const struct iio_context *ctx, uint8_t *wire)
 {

@@ -89,6 +89,10 @@ class Transport(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<4sHH5I", cap),
                              (b"P60C", 1, 32, 60000000, 15, 48, 256, 4194304))
             self.assertEqual(crc(cap[:-4]), cap[-4:])
+            geom = exchange(stream, "PROC60GEOM")
+            self.assertEqual(struct.unpack_from("<4sHH7I", geom),
+                             (b"P60G", 1, 40, 0x53434e31, 0x10001, 1, 255, 255, 255, 255))
+            self.assertEqual(crc(geom[:-4]), geom[-4:])
             plan = request()
             self.assertEqual(exchange(stream, "PROC60CHECK", plan), 0)
             rows = records(run(stream, plan))

@@ -100,6 +100,11 @@ int spf_processed_device_lock(const struct iio_context *ctx)
 	int fd=open("/dev/null",O_RDONLY|O_CLOEXEC);
 	return fd<0 ? -errno : fd;
 }
+int spf_processed_device_geometry(const struct iio_context *ctx, uint8_t *wire)
+{
+	(void)ctx;
+	return spf_processed_geometry(wire,0x53434e31U,0x10001U,true,15,255);
+}
 int spf_processed_device_caps(const struct iio_context *ctx,uint8_t *wire)
 {
 	(void)ctx;

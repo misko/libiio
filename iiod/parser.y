@@ -75,7 +75,7 @@ ssize_t yy_input(yyscan_t scanner, char *buf, size_t max_size);
 %token READBUFMA
 %token READBUFMSTAT
 %token READSCAN
-%token PROC60CAPS PROC60CHECK PROC60RUN PROC60CLAIM PROC60IDLE PROC60RELEASE
+%token PROC60GEOM PROC60CAPS PROC60CHECK PROC60RUN PROC60CLAIM PROC60IDLE PROC60RELEASE
 %token SCANCAPS
 %token SCANCAPS2
 %token SCANCAPS3
@@ -164,6 +164,7 @@ Line:
 		"\tREADSCAN <device>\n"
 		"\t\tStream feature-103 visit records and complete IQ visits\n"
 		"\tPROC60CAPS\n"
+		"\tPROC60GEOM\n"
 		"\tPROC60CHECK <plan-bytes>\n"
 		"\tPROC60RUN <plan-bytes>\n"
 		"\tPROC60CLAIM|PROC60IDLE|PROC60RELEASE <session> <generation> <secret>\n"
@@ -465,6 +466,10 @@ Line:
 		int ret = processed_scan_reservation(yyget_extra(scanner), SPF_PROC_RELEASE, $3, $5, $7);
 		free($3); free($5); free($7);
 		if (ret < 0) YYABORT;
+		YYACCEPT;
+	}
+	| PROC60GEOM END {
+		if (processed_scan_geometry(yyget_extra(scanner)) < 0) YYABORT;
 		YYACCEPT;
 	}
 	| PROC60CAPS END {

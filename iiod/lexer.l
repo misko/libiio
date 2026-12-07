@@ -100,6 +100,7 @@ WORD (([[:alpha:]]+,)|(iio:))?(-|_|\.|[[:alnum:]])+
 <INITIAL>PROC60CLAIM|proc60claim { return PROC60CLAIM; }
 <INITIAL>PROC60IDLE|proc60idle { return PROC60IDLE; }
 <INITIAL>PROC60RELEASE|proc60release { return PROC60RELEASE; }
+<INITIAL>PROC60GEOM|proc60geom { return PROC60GEOM; }
 <INITIAL>PROC60CAPS|proc60caps { return PROC60CAPS; }
 <INITIAL>PROC60CHECK|proc60check { return PROC60CHECK; }
 <INITIAL>PROC60RUN|proc60run { return PROC60RUN; }
