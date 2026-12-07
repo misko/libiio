@@ -15,6 +15,7 @@
 #include "spf-ddr-ring-request.h"
 #include "spf-ddr-ring-status.h"
 #include "spf-hop-protocol.h"
+#include "spf-processed-device.h"
 #include "../debug.h"
 
 #include <errno.h>
@@ -3900,6 +3901,71 @@ static void scan_control_entry_put(struct DevEntry *entry)
 	pthread_mutex_unlock(&entry->scan_control_lock);
 }
 
+int processed_scan_reservation(struct parser_pdata *pdata, enum spf_processed_lease_command command,
+			       const char *session, const char *generation, const char *secret)
+{
+#ifdef IIOD_PROCESSED_SCAN_BIT1
+	int rc = spf_processed_lease(pdata, command, session, generation, secret);
+#else
+	(void)command; (void)session; (void)generation; (void)secret;
+	int rc = -EOPNOTSUPP;
+#endif
+	print_value(pdata, rc);
+	return rc;
+}
+
+ssize_t processed_scan_command(struct parser_pdata *pdata, bool check_only, const char *length)
+{
+	uint8_t request[SPF_PROC_MAX_REQUEST], caps[SPF_PROC_DISCOVERY_BYTES];
+	uint8_t *result = NULL;
+	size_t result_bytes = 0;
+	ssize_t ret = -EOPNOTSUPP;
+
+	if (length) {
+		/* Consume the full bounded body, including on unsupported production
+		 * builds, so the next iiOD command remains aligned. */
+		char *end;
+		unsigned long bytes;
+		errno = 0;
+		bytes = strtoul(length, &end, 10);
+		if (*length < '0' || *length > '9' || *end || errno || !bytes ||
+		    bytes > sizeof(request)) {
+			pdata->stop = true;
+			ret = -EINVAL;
+			goto reply;
+		}
+		ret = read_all(pdata, request, bytes);
+		if (ret < 0) goto reply;
+#ifdef IIOD_PROCESSED_SCAN_BIT1
+		if (!check_only) {
+			ret = spf_processed_lease_begin(pdata, request, bytes);
+			if (ret) goto reply;
+		}
+		ret = spf_processed_device_request(pdata->ctx, request, bytes, check_only,
+						  &result, &result_bytes);
+		if (!check_only) spf_processed_lease_end();
+#else
+		(void)check_only;
+		ret = -EOPNOTSUPP;
+#endif
+	} else {
+#ifdef IIOD_PROCESSED_SCAN_BIT1
+		ret = spf_processed_device_caps(pdata->ctx, caps);
+		if (!ret) result_bytes = sizeof(caps);
+#endif
+	}
+reply:
+	if (ret < 0) {
+		print_value(pdata, ret);
+	} else {
+		print_value(pdata, (long)result_bytes);
+		if (result_bytes)
+			ret = write_all(pdata, length ? result : caps, result_bytes);
+	}
+	free(result);
+	return ret;
+}
+
 ssize_t read_adaptive_scan_capabilities(struct parser_pdata *pdata,
 					 size_t capacity, uint16_t version)
 {
@@ -4513,6 +4579,9 @@ void interpreter(struct iio_context *ctx, int fd_in, int fd_out, bool verbose,
 	} while (!pdata.stop && ret >= 0);
 
 	yylex_destroy(scanner);
+#ifdef IIOD_PROCESSED_SCAN_BIT1
+	spf_processed_lease_disconnect(&pdata);
+#endif
 
 	/* Close all opened devices */
 	for (i = 0; i < iio_context_get_devices_count(ctx); i++)

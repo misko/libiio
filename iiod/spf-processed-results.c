@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "spf-processed-results.h"
+#include "spf-processed-wire.h"
 
 #include <errno.h>
 #include <string.h>
@@ -8,45 +9,6 @@
 #define READERS_MASK UINT32_C(15)
 #define METRICS_MASK UINT32_C(255)
 
-static void put16(uint8_t *p, uint16_t x)
-{
-	p[0] = x; p[1] = x >> 8;
-}
-static void put32(uint8_t *p, uint32_t x)
-{
-	put16(p, x); put16(p + 2, x >> 16);
-}
-static void put64(uint8_t *p, uint64_t x)
-{
-	put32(p, x); put32(p + 4, x >> 32);
-}
-static uint16_t get16(const uint8_t *p)
-{
-	return p[0] | ((uint16_t)p[1] << 8);
-}
-static uint32_t get32(const uint8_t *p)
-{
-	return get16(p) | ((uint32_t)get16(p + 2) << 16);
-}
-static uint64_t get64(const uint8_t *p)
-{
-	return get32(p) | ((uint64_t)get32(p + 4) << 32);
-}
-static uint32_t crc32(const uint8_t *p, size_t n)
-{
-	uint32_t x = UINT32_MAX;
-	while (n--) {
-		x ^= *p++;
-		for (unsigned i = 0; i < 8; i++)
-			x = (x >> 1) ^ (UINT32_C(0xedb88320) & (0U - (x & 1)));
-	}
-	return ~x;
-}
-static bool nonzero(const uint8_t *p, size_t n)
-{
-	while (n--) if (*p++) return true;
-	return false;
-}
 size_t spf_processed_size(enum spf_processed_kind kind)
 {
 	switch (kind) {

@@ -39,7 +39,7 @@ struct spf_scan_radio {
 	uint64_t frequency_hz[SPF_SCAN_RADIO_MAX_PROFILES];
 	uint32_t profile_crc32[SPF_SCAN_RADIO_MAX_PROFILES];
 	uint32_t features;
-	uint32_t scan_mask;
+	uint32_t scan_mask, source_rate_hz;
 	bool acquired;
 	bool configured;
 	bool faulted;

@@ -152,6 +152,7 @@ int spf_scan_radio_acquire(struct spf_scan_radio *radio, uint32_t source_rate_hz
 		return -errno;
 	radio->acquired = true;
 	radio->scan_mask = scan_mask;
+	radio->source_rate_hz = source_rate_hz;
 	return 0;
 }
 
@@ -269,7 +270,7 @@ int spf_scan_radio_recall_bank(struct spf_scan_radio *radio, uint32_t target,
 	if (!ret) ret = extend_counter(before, recall.load_after, &load_after);
 	if (!ret) ret = extend_counter(load_after, recall.recall_before, &recall_before);
 	if (!ret) ret = extend_counter(recall_before, recall.counter_after, &after);
-	if (ret || after - before > UINT64_C(1000000)) {
+	if (ret || after - before > radio->source_rate_hz / 10U) {
 		radio->faulted = true;
 		return ret ? ret : -ETIME;
 	}

@@ -11,6 +11,7 @@
 
 #include "../iio-config.h"
 #include "queue.h"
+#include "spf-processed-lease.h"
 
 #include <endian.h>
 #include <errno.h>
@@ -123,6 +124,9 @@ ssize_t read_buffer_metadata_status(struct parser_pdata *pdata,
 		struct iio_device *dev, size_t status_capacity);
 ssize_t read_adaptive_scan(struct parser_pdata *pdata,
 		struct iio_device *dev);
+int processed_scan_reservation(struct parser_pdata *, enum spf_processed_lease_command,
+			       const char *session, const char *generation, const char *secret);
+ssize_t processed_scan_command(struct parser_pdata *pdata, bool check_only, const char *length);
 ssize_t read_adaptive_scan_capabilities(struct parser_pdata *pdata,
 					 size_t capacity, uint16_t version);
 ssize_t read_adaptive_scan_time(struct parser_pdata *, struct iio_device *, size_t);

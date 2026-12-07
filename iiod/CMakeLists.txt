@@ -287,6 +287,19 @@ if (WITH_IIOD_SERIAL)
 endif()
 
 add_executable(iiod ${IIOD_CFILES})
+option(IIOD_PROCESSED_SCAN_BIT1 "Enable direct MMIO for images containing the Pluto BIT1 detector" OFF)
+set(IIOD_SCN1_QUALIFIED_READERS "1" CACHE STRING "Qualified SCN1 channel-2 reader mask (1..15)")
+if(IIOD_PROCESSED_SCAN_BIT1)
+	if(NOT IIOD_SCN1_QUALIFIED_READERS MATCHES "^([1-9]|1[0-5])$")
+		message(FATAL_ERROR "Invalid qualified SCN1 reader mask")
+	endif()
+	if(NOT SPF_SCAN_SOURCES)
+		message(FATAL_ERROR "Processed scan requires the SPF scan radio metadata provider")
+	endif()
+	target_sources(iiod PRIVATE spf-processed-lease.c spf-processed-results.c spf-processed-scan.c spf-processed-rows.c spf-processed-device.c)
+	target_compile_definitions(iiod PRIVATE IIOD_PROCESSED_SCAN_BIT1=1
+		IIOD_SCN1_QUALIFIED_READERS=${IIOD_SCN1_QUALIFIED_READERS})
+endif()
 if(IIOD_SCANNER_GLRT_LIBRARY)
 	iiod_configure_scanner_glrt(iiod)
 endif()
@@ -323,6 +336,21 @@ endif()
 add_definitions(-D_GNU_SOURCE=1)
 
 if(WITH_TESTS AND WITH_XML_BACKEND)
+	add_executable(test_spf_processed_server ../tests/test_spf_processed_server.c
+		ops.c thread-pool.c ddr-ring-core.c spf-ddr-ring-status.c
+		spf-scan-policy.c spf-scan-protocol.c buffer-metadata-none.c
+		spf-processed-lease.c spf-processed-results.c spf-processed-scan.c ${BISON_parser_OUTPUTS} ${FLEX_lexer_OUTPUTS})
+	add_dependencies(test_spf_processed_server iiod)
+	target_compile_definitions(test_spf_processed_server PRIVATE IIOD_PROCESSED_SCAN_BIT1=1)
+	target_link_libraries(test_spf_processed_server iio ${PTHREAD_LIBRARIES})
+	set_target_properties(test_spf_processed_server PROPERTIES
+		C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+	if(WITH_AIO)
+		target_link_libraries(test_spf_processed_server ${LIBAIO_LIBRARIES})
+	endif()
+	if(WITH_ZSTD)
+		target_link_libraries(test_spf_processed_server ${LIBZSTD_LIBRARIES})
+	endif()
 	# Hardware-free, XML-only session fixture exercising the actual protocol.
 	add_executable(test_metadata_drain_server
 		../tests/test_metadata_drain_server.c ../tests/metadata-drain-client.c

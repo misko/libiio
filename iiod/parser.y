@@ -75,6 +75,7 @@ ssize_t yy_input(yyscan_t scanner, char *buf, size_t max_size);
 %token READBUFMA
 %token READBUFMSTAT
 %token READSCAN
+%token PROC60CAPS PROC60CHECK PROC60RUN PROC60CLAIM PROC60IDLE PROC60RELEASE
 %token SCANCAPS
 %token SCANCAPS2
 %token SCANCAPS3
@@ -162,6 +163,10 @@ Line:
 		"\tREADBUFM <device> <bytes_count> <metadata_capacity>\n"
 		"\tREADSCAN <device>\n"
 		"\t\tStream feature-103 visit records and complete IQ visits\n"
+		"\tPROC60CAPS\n"
+		"\tPROC60CHECK <plan-bytes>\n"
+		"\tPROC60RUN <plan-bytes>\n"
+		"\tPROC60CLAIM|PROC60IDLE|PROC60RELEASE <session> <generation> <secret>\n"
 		"\tSCANCAPS <capacity>\n"
 		"\tSCANCAPS2 <capacity>\n"
 		"\tSCANCAPS3 <capacity>\n"
@@ -443,6 +448,40 @@ Line:
 			YYABORT;
 		else
 			YYACCEPT;
+	}
+	| PROC60CLAIM SPACE WORD SPACE WORD SPACE WORD END {
+		int ret = processed_scan_reservation(yyget_extra(scanner), SPF_PROC_CLAIM, $3, $5, $7);
+		free($3); free($5); free($7);
+		if (ret < 0) YYABORT;
+		YYACCEPT;
+	}
+	| PROC60IDLE SPACE WORD SPACE WORD SPACE WORD END {
+		int ret = processed_scan_reservation(yyget_extra(scanner), SPF_PROC_IDLE, $3, $5, $7);
+		free($3); free($5); free($7);
+		if (ret < 0) YYABORT;
+		YYACCEPT;
+	}
+	| PROC60RELEASE SPACE WORD SPACE WORD SPACE WORD END {
+		int ret = processed_scan_reservation(yyget_extra(scanner), SPF_PROC_RELEASE, $3, $5, $7);
+		free($3); free($5); free($7);
+		if (ret < 0) YYABORT;
+		YYACCEPT;
+	}
+	| PROC60CAPS END {
+		if (processed_scan_command(yyget_extra(scanner), false, NULL) < 0) YYABORT;
+		YYACCEPT;
+	}
+	| PROC60CHECK SPACE WORD END {
+		ssize_t ret = processed_scan_command(yyget_extra(scanner), true, $3);
+		free($3);
+		if (ret < 0) YYABORT;
+		YYACCEPT;
+	}
+	| PROC60RUN SPACE WORD END {
+		ssize_t ret = processed_scan_command(yyget_extra(scanner), false, $3);
+		free($3);
+		if (ret < 0) YYABORT;
+		YYACCEPT;
 	}
 	| SCANCAPS SPACE WORD END {
 		char *capacity = $3;

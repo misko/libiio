@@ -97,6 +97,12 @@ WORD (([[:alpha:]]+,)|(iio:))?(-|_|\.|[[:alnum:]])+
 	return READSCAN;
 }
 
+<INITIAL>PROC60CLAIM|proc60claim { return PROC60CLAIM; }
+<INITIAL>PROC60IDLE|proc60idle { return PROC60IDLE; }
+<INITIAL>PROC60RELEASE|proc60release { return PROC60RELEASE; }
+<INITIAL>PROC60CAPS|proc60caps { return PROC60CAPS; }
+<INITIAL>PROC60CHECK|proc60check { return PROC60CHECK; }
+<INITIAL>PROC60RUN|proc60run { return PROC60RUN; }
 <INITIAL>SCANCAPS|scancaps {
 	return SCANCAPS;
 }
