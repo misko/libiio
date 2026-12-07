@@ -346,6 +346,13 @@ endif()
 add_definitions(-D_GNU_SOURCE=1)
 
 if(WITH_TESTS AND WITH_XML_BACKEND)
+	add_executable(test_spf_processed_drain ../tests/test_spf_processed_drain.c
+		spf-processed-rows.c spf-processed-results.c spf-processed-scan.c spf-scan-radio.c)
+	target_link_libraries(test_spf_processed_drain iio ${PTHREAD_LIBRARIES})
+	target_compile_definitions(test_spf_processed_drain PRIVATE
+		IIOD_SCN1_QUALIFIED_READERS=15 IIOD_SCN1_CHANNEL_MASK=255 IIOD_PROCESSED_SCAN_ENGINEERING=1)
+	set_target_properties(test_spf_processed_drain PROPERTIES
+		C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 	add_executable(test_spf_processed_server ../tests/test_spf_processed_server.c
 		ops.c thread-pool.c ddr-ring-core.c spf-ddr-ring-status.c
 		spf-scan-policy.c spf-scan-protocol.c buffer-metadata-none.c

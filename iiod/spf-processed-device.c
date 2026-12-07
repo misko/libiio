@@ -23,6 +23,8 @@
 #define LEGACY_ROWS 40U
 #define EXTENDED_ROWS 96U
 #define CLOCK_TIMEOUT_NS UINT64_C(1000000000)
+/* SCN1 may drain the last fully supported observation after acquisition ends. */
+#define SCN1_DRAIN_TIMEOUT_NS UINT64_C(10000000)
 static pthread_mutex_t owner = PTHREAD_MUTEX_INITIALIZER;
 
 struct device {
@@ -295,6 +297,25 @@ static int recall(void *opaque, unsigned index, struct spf_scan_radio_receipt *r
 	if (!rc) { d->anchor=receipt->counter_after; d->snapshot_time=now_ns(); }
 	return rc;
 }
+static int finish_window(struct device *d, int acquisition_error)
+{
+	/* Extended capture seals autonomously. Lowering ARM before FROZEN
+	 * cancels the final FFT/decision of an otherwise complete exposure.
+	 * Legacy BIT1 has no native deadline and always needs software STOP. */
+	if (!acquisition_error && d->extended) {
+		uint64_t deadline = now_ns() + SCN1_DRAIN_TIMEOUT_NS;
+		while ((read_reg(d,8) & 3U) != 2U) {
+			if (now_ns() >= deadline) {
+				acquisition_error = -ETIMEDOUT;
+				break;
+			}
+			pause_us(50);
+		}
+	}
+	int rc = handshake(d,false);
+	return rc ? rc : acquisition_error;
+}
+
 static int capture(void *opaque, const struct spf_processed_target *t, uint64_t earliest,
 		   struct spf_processed_batch *batch)
 {
@@ -310,9 +331,9 @@ static int capture(void *opaque, const struct spf_processed_target *t, uint64_t 
 	rc=snapshot(d);
 	if (!rc && d->anchor>UINT64_MAX-t->dwell_samples) rc=-EOVERFLOW;
 	if (!rc) rc=wait_counter(d,d->anchor+t->dwell_samples);
-	int freeze=handshake(d,false);
-	if (freeze) return freeze;
-	if (rc) return rc;
+	int window_error=finish_window(d,rc);
+	/* A failed abort/handshake cannot provide a trusted frozen table. */
+	if (d->active) return window_error ? window_error : -EIO;
 	uint32_t status=read_reg(d,8), rows=read_reg(d,12);
 	uint32_t capacity=d->extended ? EXTENDED_ROWS : LEGACY_ROWS;
 	if ((status&3)!=2 || rows>capacity || (!!(status&4) != (rows==capacity))) return -EPROTO;
@@ -322,6 +343,7 @@ static int capture(void *opaque, const struct spf_processed_target *t, uint64_t 
 	rc=snapshot(d);
 	if (rc || d->anchor<batch->covered_end) return rc ? rc : -EPROTO;
 	batch->flags=SPF_PROC_ARMED;
+	if (window_error) batch->flags |= SPF_PROC_PARTIAL | SPF_PROC_UNKNOWN_LOSS;
 	if (status&4) batch->flags |= SPF_PROC_FULL | SPF_PROC_UNKNOWN_LOSS;
 	if (read_reg(d,0x34)) batch->flags |= SPF_PROC_PARTIAL;
 	batch->stop=(status&4) ? d->anchor : batch->covered_end;
@@ -338,7 +360,7 @@ static int capture(void *opaque, const struct spf_processed_target *t, uint64_t 
 			if (rc) return rc;
 		}
 	}
-	return 0;
+	return window_error;
 }
 static struct spf_processed_backend backend(struct device *dev)
 {
