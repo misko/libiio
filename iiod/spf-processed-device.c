@@ -356,7 +356,7 @@ static int capture(void *opaque, const struct spf_processed_target *t, uint64_t 
 		for (unsigned k=0;k<words;k++) w[k]=read_reg(d,base+4*(i*words+k));
 		for (enum spf_processed_kind kind=SPF_PROC_XYZ; kind<=SPF_PROC_EDGE; kind++) {
 			if (!(t->readers & SPF_PROC_READER(kind))) continue;
-			rc=spf_processed_detector_row(d->extended,batch,kind,w,upper);
+			rc=spf_processed_detector_row(d->extended,batch,kind,t->side==1,w,upper);
 			if (rc) return rc;
 		}
 	}
