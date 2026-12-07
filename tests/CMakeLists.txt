@@ -107,6 +107,10 @@ add_executable(test_spf_scan_session test_spf_scan_session.c
 	../iiod/spf-visit-queue.c)
 target_include_directories(test_spf_scan_session PRIVATE ../iiod)
 list(APPEND IIO_TESTS_TARGETS test_spf_scan_session)
+add_executable(test_spf_processed_results test_spf_processed_results.c
+	../iiod/spf-processed-results.c)
+target_include_directories(test_spf_processed_results PRIVATE ../iiod)
+list(APPEND IIO_TESTS_TARGETS test_spf_processed_results)
 add_executable(test_spf_position_scan test_spf_position_scan.c
 	../iiod/spf-scan-session.c ../iiod/spf-scan-protocol.c
 	../iiod/spf-scan-policy.c ../iiod/spf-scan-radio.c
