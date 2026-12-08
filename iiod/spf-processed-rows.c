@@ -19,7 +19,7 @@ static uint64_t pair(const uint32_t *p) { return p[0] | ((uint64_t)p[1]<<32); }
 /* BIT1/SCN1 tables contain committed rows only. Reject inconsistent data.
  * Rows partially outside the declared exposure are counted, never substituted. */
 int spf_processed_detector_row(bool extended, struct spf_processed_batch *batch, enum spf_processed_kind kind,
-		   bool lower_edge, const uint32_t *w, uint64_t upper)
+		   const uint32_t *w, uint64_t upper)
 {
 	struct spf_processed_record row={.kind=kind};
 	struct spf_processed_observation *o=&row.payload.observation;
@@ -51,10 +51,10 @@ int spf_processed_detector_row(bool extended, struct spf_processed_batch *batch,
 		o->fields.edge.phase_q16=pair(w+4);
 		o->fields.edge.rank=w[6]; o->fields.edge.confirmation=w[7];
 		if (w[8]==UINT32_MAX) {
-			/* The folded lower-edge acquisition emits an unmeasured new
+			/* Folded acquisition on either edge emits an unmeasured new
 			 * lock. Its peak and background share a 9-bit scale. Measured
 			 * fingerprint correlations use 256 as their unit score. */
-			bool folded = extended && lower_edge &&
+			bool folded = extended &&
 				o->metrics == (SPF_PROC_CFO | SPF_PROC_LOCK | SPF_PROC_QUALITY) &&
 				o->lock_flags == (SPF_PROC_LOCKED | SPF_PROC_NEW_LOCK);
 			if (folded && (o->quality != w[27] || w[19] || w[20] || w[21] || w[22]))
